@@ -1,8 +1,6 @@
 package com.themis.engine.infrastructure;
 
 import jakarta.persistence.*;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 import java.util.LinkedHashSet;
 
@@ -74,20 +72,16 @@ public class CharacterEntity {
     @Column(name = "spellcasting_remaining_slots")
     private String spellcastingRemainingSlots;
 
-    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
-    @JoinColumn(name = "character_id")
+    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private Set<CharacterEquippedItemEntity> equippedItems = new LinkedHashSet<>();
 
-    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
-    @JoinColumn(name = "character_id")
+    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private Set<CharacterActiveConditionEntity> activeConditions = new LinkedHashSet<>();
 
-    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
-    @JoinColumn(name = "character_id")
+    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private Set<CharacterEquippedWeaponEntity> equippedWeapons = new LinkedHashSet<>();
 
-    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
-    @JoinColumn(name = "character_id")
+    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private Set<CharacterEquippedArmorEntity> equippedArmors = new LinkedHashSet<>();
 
     @Column(name = "standard_used", nullable = false)
@@ -260,6 +254,26 @@ public class CharacterEntity {
 
     public void setSpellcastingRemainingSlots(String spellcastingRemainingSlots) {
         this.spellcastingRemainingSlots = spellcastingRemainingSlots;
+    }
+
+    public void addEquippedItem(CharacterEquippedItemEntity item) {
+        item.setCharacter(this);
+        this.equippedItems.add(item);
+    }
+
+    public void addActiveCondition(CharacterActiveConditionEntity condition) {
+        condition.setCharacter(this);
+        this.activeConditions.add(condition);
+    }
+
+    public void addEquippedWeapon(CharacterEquippedWeaponEntity weapon) {
+        weapon.setCharacter(this);
+        this.equippedWeapons.add(weapon);
+    }
+
+    public void addEquippedArmor(CharacterEquippedArmorEntity armor) {
+        armor.setCharacter(this);
+        this.equippedArmors.add(armor);
     }
 
     public Set<CharacterEquippedItemEntity> getEquippedItems() {

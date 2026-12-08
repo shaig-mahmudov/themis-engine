@@ -27,9 +27,8 @@ public class EncounterEntity {
     @Column(name = "active_participant_index", nullable = false)
     private int activeParticipantIndex;
 
-    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
-    @JoinColumn(name = "encounter_id")
-    @OrderColumn(name = "sort_order")
+    @OneToMany(mappedBy = "encounter", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OrderBy("sortOrder ASC")
     private List<EncounterParticipantEntity> participants = new ArrayList<>();
 
     public EncounterEntity() {}
@@ -80,6 +79,11 @@ public class EncounterEntity {
 
     public void setActiveParticipantIndex(int activeParticipantIndex) {
         this.activeParticipantIndex = activeParticipantIndex;
+    }
+
+    public void addParticipant(EncounterParticipantEntity participant) {
+        participant.setEncounter(this);
+        this.participants.add(participant);
     }
 
     public List<EncounterParticipantEntity> getParticipants() {

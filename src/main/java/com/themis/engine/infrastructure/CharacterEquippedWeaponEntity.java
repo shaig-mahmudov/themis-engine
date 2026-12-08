@@ -1,39 +1,42 @@
 package com.themis.engine.infrastructure;
 
 import jakarta.persistence.*;
+import java.util.Objects;
 
 @Entity
 @Table(name = "character_equipped_weapons")
-@IdClass(CharacterEquippedWeaponId.class)
 public class CharacterEquippedWeaponEntity {
-    @Id
-    @Column(name = "character_id")
-    private String characterId;
 
-    @Id
-    @Column(name = "weapon_id")
-    private String weaponId;
+    @EmbeddedId
+    private CharacterEquippedWeaponId id;
 
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @MapsId("characterId")
+    @JoinColumn(name = "character_id", nullable = false)
+    private CharacterEntity character;
+
+    @Column(nullable = false)
     private String name;
 
-    @Column(name = "modifiers_json", columnDefinition = "TEXT")
+    @Column(name = "modifiers_json", columnDefinition = "TEXT", nullable = false)
     private String modifiersJson;
 
-    @Column(name = "damage_roll")
+    @Column(name = "damage_roll", nullable = false)
     private String damageRoll;
 
-    @Column(name = "critical_threat_min")
+    @Column(name = "critical_threat_min", nullable = false)
     private int criticalThreatMin;
 
-    @Column(name = "critical_multiplier")
+    @Column(name = "critical_multiplier", nullable = false)
     private int criticalMultiplier;
 
+    @Column(nullable = false)
     private String type;
 
     public CharacterEquippedWeaponEntity() {}
 
     public CharacterEquippedWeaponEntity(
-        String characterId,
+        CharacterEntity character,
         String weaponId,
         String name,
         String type,
@@ -42,8 +45,8 @@ public class CharacterEquippedWeaponEntity {
         int criticalThreatMin,
         int criticalMultiplier
     ) {
-        this.characterId = characterId;
-        this.weaponId = weaponId;
+        this.id = new CharacterEquippedWeaponId(character != null ? character.getId() : null, weaponId);
+        this.character = character;
         this.name = name;
         this.type = type;
         this.modifiersJson = modifiersJson;
@@ -52,20 +55,31 @@ public class CharacterEquippedWeaponEntity {
         this.criticalMultiplier = criticalMultiplier;
     }
 
-    public String getCharacterId() {
-        return characterId;
+    public CharacterEquippedWeaponId getId() {
+        return id;
     }
 
-    public void setCharacterId(String characterId) {
-        this.characterId = characterId;
+    public void setId(CharacterEquippedWeaponId id) {
+        this.id = id;
+    }
+
+    public CharacterEntity getCharacter() {
+        return character;
+    }
+
+    public void setCharacter(CharacterEntity character) {
+        this.character = character;
+        if (character != null && this.id != null) {
+            this.id.setCharacterId(character.getId());
+        }
+    }
+
+    public String getCharacterId() {
+        return id != null ? id.getCharacterId() : null;
     }
 
     public String getWeaponId() {
-        return weaponId;
-    }
-
-    public void setWeaponId(String weaponId) {
-        this.weaponId = weaponId;
+        return id != null ? id.getWeaponId() : null;
     }
 
     public String getName() {
@@ -114,5 +128,17 @@ public class CharacterEquippedWeaponEntity {
 
     public void setCriticalMultiplier(int criticalMultiplier) {
         this.criticalMultiplier = criticalMultiplier;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof CharacterEquippedWeaponEntity that)) return false;
+        return Objects.equals(id, that.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(id);
     }
 }

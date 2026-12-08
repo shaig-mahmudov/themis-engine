@@ -80,19 +80,20 @@ public class PostgresEncounterRepositoryAdapter implements EncounterStore {
         entity.setCurrentRound(domain.getCurrentRound());
         entity.setActiveParticipantIndex(domain.getActiveParticipantIndex());
 
-        List<EncounterParticipantEntity> participantEntities = new ArrayList<>();
-        for (EncounterParticipant p : domain.getParticipants()) {
-            participantEntities.add(new EncounterParticipantEntity(
-                domain.getId(),
+        List<EncounterParticipant> participants = domain.getParticipants();
+        for (int i = 0; i < participants.size(); i++) {
+            EncounterParticipant p = participants.get(i);
+            entity.addParticipant(new EncounterParticipantEntity(
+                entity,
                 p.combatantId(),
                 p.combatantType().name(),
                 p.name(),
                 p.initiativeRoll(),
                 p.initiativeTotal(),
-                p.dexterityModifier()
+                p.dexterityModifier(),
+                i
             ));
         }
-        entity.setParticipants(participantEntities);
 
         return entity;
     }

@@ -1,47 +1,65 @@
 package com.themis.engine.infrastructure;
 
 import jakarta.persistence.*;
+import java.util.Objects;
 
 @Entity
 @Table(name = "character_equipped_items")
-@IdClass(CharacterEquippedItemId.class)
 public class CharacterEquippedItemEntity {
-    @Id
-    @Column(name = "character_id")
-    private String characterId;
 
-    @Id
-    @Column(name = "item_id")
-    private String itemId;
+    @EmbeddedId
+    private CharacterEquippedItemId id;
 
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @MapsId("characterId")
+    @JoinColumn(name = "character_id", nullable = false)
+    private CharacterEntity character;
+
+    @Column(nullable = false)
     private String name;
 
-    @Column(name = "modifiers_json", columnDefinition = "TEXT")
+    @Column(name = "modifiers_json", columnDefinition = "TEXT", nullable = false)
     private String modifiersJson;
 
     public CharacterEquippedItemEntity() {}
 
-    public CharacterEquippedItemEntity(String characterId, String itemId, String name, String modifiersJson) {
-        this.characterId = characterId;
-        this.itemId = itemId;
+    public CharacterEquippedItemEntity(
+        CharacterEntity character,
+        String itemId,
+        String name,
+        String modifiersJson
+    ) {
+        this.id = new CharacterEquippedItemId(character != null ? character.getId() : null, itemId);
+        this.character = character;
         this.name = name;
         this.modifiersJson = modifiersJson;
     }
 
-    public String getCharacterId() {
-        return characterId;
+    public CharacterEquippedItemId getId() {
+        return id;
     }
 
-    public void setCharacterId(String characterId) {
-        this.characterId = characterId;
+    public void setId(CharacterEquippedItemId id) {
+        this.id = id;
+    }
+
+    public CharacterEntity getCharacter() {
+        return character;
+    }
+
+    public void setCharacter(CharacterEntity character) {
+        this.character = character;
+        if (character != null && this.id != null) {
+            this.id.setCharacterId(character.getId());
+        }
+    }
+
+    public String getCharacterId() {
+        return id != null ? id.getCharacterId() : null;
     }
 
     public String getItemId() {
-        return itemId;
-    }
-
-    public void setItemId(String itemId) {
-        this.itemId = itemId;
+        return id != null ? id.getItemId() : null;
     }
 
     public String getName() {
@@ -58,5 +76,17 @@ public class CharacterEquippedItemEntity {
 
     public void setModifiersJson(String modifiersJson) {
         this.modifiersJson = modifiersJson;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof CharacterEquippedItemEntity that)) return false;
+        return Objects.equals(id, that.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(id);
     }
 }

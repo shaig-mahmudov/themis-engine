@@ -1,19 +1,19 @@
 package com.themis.engine.infrastructure;
 
 import jakarta.persistence.*;
+import java.util.Objects;
 
 @Entity
 @Table(name = "encounter_participants")
-@IdClass(EncounterParticipantId.class)
 public class EncounterParticipantEntity {
 
-    @Id
-    @Column(name = "encounter_id")
-    private String encounterId;
+    @EmbeddedId
+    private EncounterParticipantId id;
 
-    @Id
-    @Column(name = "combatant_id")
-    private String combatantId;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @MapsId("encounterId")
+    @JoinColumn(name = "encounter_id", nullable = false)
+    private EncounterEntity encounter;
 
     @Column(name = "combatant_type", nullable = false)
     private String combatantType;
@@ -30,40 +30,56 @@ public class EncounterParticipantEntity {
     @Column(name = "dexterity_modifier", nullable = false)
     private int dexterityModifier;
 
+    @Column(name = "sort_order", nullable = false)
+    private int sortOrder;
+
     public EncounterParticipantEntity() {}
 
     public EncounterParticipantEntity(
-        String encounterId,
+        EncounterEntity encounter,
         String combatantId,
         String combatantType,
         String name,
         Integer initiativeRoll,
         Integer initiativeTotal,
-        int dexterityModifier
+        int dexterityModifier,
+        int sortOrder
     ) {
-        this.encounterId = encounterId;
-        this.combatantId = combatantId;
+        this.id = new EncounterParticipantId(encounter != null ? encounter.getId() : null, combatantId);
+        this.encounter = encounter;
         this.combatantType = combatantType;
         this.name = name;
         this.initiativeRoll = initiativeRoll;
         this.initiativeTotal = initiativeTotal;
         this.dexterityModifier = dexterityModifier;
+        this.sortOrder = sortOrder;
+    }
+
+    public EncounterParticipantId getId() {
+        return id;
+    }
+
+    public void setId(EncounterParticipantId id) {
+        this.id = id;
+    }
+
+    public EncounterEntity getEncounter() {
+        return encounter;
+    }
+
+    public void setEncounter(EncounterEntity encounter) {
+        this.encounter = encounter;
+        if (encounter != null && this.id != null) {
+            this.id.setEncounterId(encounter.getId());
+        }
     }
 
     public String getEncounterId() {
-        return encounterId;
-    }
-
-    public void setEncounterId(String encounterId) {
-        this.encounterId = encounterId;
+        return id != null ? id.getEncounterId() : null;
     }
 
     public String getCombatantId() {
-        return combatantId;
-    }
-
-    public void setCombatantId(String combatantId) {
-        this.combatantId = combatantId;
+        return id != null ? id.getCombatantId() : null;
     }
 
     public String getCombatantType() {
@@ -104,5 +120,25 @@ public class EncounterParticipantEntity {
 
     public void setDexterityModifier(int dexterityModifier) {
         this.dexterityModifier = dexterityModifier;
+    }
+
+    public int getSortOrder() {
+        return sortOrder;
+    }
+
+    public void setSortOrder(int sortOrder) {
+        this.sortOrder = sortOrder;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof EncounterParticipantEntity that)) return false;
+        return Objects.equals(id, that.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(id);
     }
 }

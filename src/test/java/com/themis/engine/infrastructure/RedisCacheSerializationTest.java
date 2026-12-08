@@ -19,6 +19,9 @@ import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.Weapon;
 import com.themis.engine.domain.WeaponType;
 import org.junit.jupiter.api.Test;
+import org.springframework.cache.Cache;
+import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
+import org.springframework.data.redis.cache.RedisCache;
 import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 
@@ -200,10 +203,18 @@ class RedisCacheSerializationTest {
         RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
 
         RedisCacheManager cacheManager = configuration.cacheManager(connectionFactory);
+        cacheManager.initializeCaches();
 
         assertNotNull(cacheManager);
         assertTrue(cacheManager.isTransactionAware());
-        assertTrue(cacheManager.getCacheConfigurations().containsKey("characters"));
-        assertTrue(cacheManager.getCacheConfigurations().containsKey("encounters"));
+        assertTrue(cacheManager.getCacheNames().contains("characters"));
+        assertTrue(cacheManager.getCacheNames().contains("encounters"));
+
+        Cache charactersCache = cacheManager.getCache("characters");
+        Cache encountersCache = cacheManager.getCache("encounters");
+        assertInstanceOf(TransactionAwareCacheDecorator.class, charactersCache);
+        assertInstanceOf(TransactionAwareCacheDecorator.class, encountersCache);
+        assertInstanceOf(RedisCache.class, ((TransactionAwareCacheDecorator) charactersCache).getTargetCache());
+        assertInstanceOf(RedisCache.class, ((TransactionAwareCacheDecorator) encountersCache).getTargetCache());
     }
 }

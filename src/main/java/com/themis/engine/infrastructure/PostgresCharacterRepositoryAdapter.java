@@ -127,24 +127,21 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
         }
 
         // Map equipped items
-        List<CharacterEquippedItemEntity> equippedList = new ArrayList<>();
         for (EquippableItem item : domain.getEquippedItems()) {
             try {
                 String json = objectMapper.writeValueAsString(item.modifiers());
-                equippedList.add(new CharacterEquippedItemEntity(domain.getId(), item.id(), item.name(), json));
+                entity.addEquippedItem(new CharacterEquippedItemEntity(entity, item.id(), item.name(), json));
             } catch (JsonProcessingException e) {
                 throw new RuntimeException("Failed to serialize item modifiers for: " + item.id(), e);
             }
         }
-        entity.getEquippedItems().addAll(equippedList);
 
         // Map conditions
-        List<CharacterActiveConditionEntity> conditionList = new ArrayList<>();
         for (Condition cond : domain.getActiveConditions()) {
             try {
                 String json = objectMapper.writeValueAsString(cond.modifiers());
-                conditionList.add(new CharacterActiveConditionEntity(
-                    domain.getId(),
+                entity.addActiveCondition(new CharacterActiveConditionEntity(
+                    entity,
                     cond.id(),
                     cond.name(),
                     json,
@@ -155,15 +152,13 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
                 throw new RuntimeException("Failed to serialize condition modifiers for: " + cond.id(), e);
             }
         }
-        entity.getActiveConditions().addAll(conditionList);
 
         // Map equipped weapons
-        List<CharacterEquippedWeaponEntity> equippedWeaponsList = new ArrayList<>();
         for (Weapon weapon : domain.getEquippedWeapons()) {
             try {
                 String json = objectMapper.writeValueAsString(weapon.modifiers());
-                equippedWeaponsList.add(new CharacterEquippedWeaponEntity(
-                    domain.getId(),
+                entity.addEquippedWeapon(new CharacterEquippedWeaponEntity(
+                    entity,
                     weapon.id(),
                     weapon.name(),
                     weapon.type().name(),
@@ -176,15 +171,13 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
                 throw new RuntimeException("Failed to serialize weapon modifiers for: " + weapon.id(), e);
             }
         }
-        entity.getEquippedWeapons().addAll(equippedWeaponsList);
 
         // Map equipped armors
-        List<CharacterEquippedArmorEntity> equippedArmorsList = new ArrayList<>();
         for (Armor armor : domain.getEquippedArmors()) {
             try {
                 String json = objectMapper.writeValueAsString(armor.modifiers());
-                equippedArmorsList.add(new CharacterEquippedArmorEntity(
-                    domain.getId(),
+                entity.addEquippedArmor(new CharacterEquippedArmorEntity(
+                    entity,
                     armor.id(),
                     armor.name(),
                     json,
@@ -194,7 +187,6 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
                 throw new RuntimeException("Failed to serialize armor modifiers for: " + armor.id(), e);
             }
         }
-        entity.getEquippedArmors().addAll(equippedArmorsList);
 
         return entity;
     }

@@ -2,9 +2,12 @@ package com.themis.engine.infrastructure;
 
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.*;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -19,6 +22,12 @@ class PostgresCharacterRepositoryAdapterTest {
 
     @Autowired
     private CharacterStore characterStore;
+
+    @Autowired
+    private EntityManager entityManager;
+
+    @Autowired(required = false)
+    private CacheManager cacheManager;
 
     @Test
     void testSaveAndLoadCharacter_PreservesAllDomainState() {
@@ -193,5 +202,125 @@ class PostgresCharacterRepositoryAdapterTest {
         Character afterSecondUpdate = characterStore.save(cachedAfterFirstUpdate);
         assertEquals(2L, afterSecondUpdate.getVersion());
         assertEquals(23, afterSecondUpdate.getCurrentHitPoints());
+    }
+
+    @Test
+    void testAddUpdateAndRemoveConditionsAndEquipmentPersistsCleanlyWithoutOrphans() {
+        Character hero = new Character(
+            "hero-orphan-test",
+            "Amiri",
+            4,
+            18, 14, 14, 10, 12, 10,
+            40, 4, 4, 2, 1
+        );
+
+        EquippableItem belt = new EquippableItem(
+            "belt-str-2",
+            "Belt of Giant Strength +2",
+            Map.of(StatType.STRENGTH, List.of(new Modifier(2, ModifierType.ENHANCEMENT, new ModifierSource("belt-str-2", "Belt +2", SourceType.ITEM))))
+        );
+        Weapon greatsword = new Weapon(
+            "greatsword-1",
+            "Greatsword",
+            WeaponType.MELEE,
+            Map.of(),
+            DiceRoll.parse("2d6"),
+            19,
+            2
+        );
+        Armor breastplate = new Armor(
+            "breastplate-1",
+            "Breastplate",
+            Map.of(StatType.ARMOR_CLASS, List.of(new Modifier(6, ModifierType.ARMOR, new ModifierSource("breastplate-1", "Breastplate", SourceType.ITEM)))),
+            3
+        );
+        Condition shaken = new Condition(
+            "cond-shaken",
+            "Shaken",
+            Map.of(StatType.WILL, List.of(new Modifier(-2, ModifierType.MORALE, new ModifierSource("cond-shaken", "Shaken", SourceType.CONDITION)))),
+            3,
+            "Fear"
+        );
+        Condition fatigued = new Condition(
+            "cond-fatigued",
+            "Fatigued",
+            Map.of(StatType.STRENGTH, List.of(new Modifier(-2, ModifierType.UNTYPED, new ModifierSource("cond-fatigued", "Fatigued", SourceType.CONDITION)))),
+            2,
+            null
+        );
+
+        hero.equip(belt);
+        hero.equipWeapon(greatsword);
+        hero.equipArmor(breastplate);
+        hero.applyCondition(shaken);
+        hero.applyCondition(fatigued);
+
+        Character saved = characterStore.save(hero);
+        evictAndClear(saved.getId());
+
+        // Reload fresh from DB and mutate collections: update duration, replace item, remove one condition and armor
+        Character reloaded = characterStore.findById(saved.getId()).orElseThrow();
+        assertEquals(1, reloaded.getEquippedItems().size());
+        assertEquals(1, reloaded.getEquippedWeapons().size());
+        assertEquals(1, reloaded.getEquippedArmors().size());
+        assertEquals(2, reloaded.getActiveConditions().size());
+
+        reloaded.startTurn(); // decrements durations (shaken -> 2, fatigued -> 1)
+        reloaded.removeConditionById("cond-fatigued");
+        reloaded.unequipArmorById("breastplate-1");
+        reloaded.equip(new EquippableItem(
+            "belt-str-2",
+            "Belt of Giant Strength +4",
+            Map.of(StatType.STRENGTH, List.of(new Modifier(4, ModifierType.ENHANCEMENT, new ModifierSource("belt-str-2", "Belt +4", SourceType.ITEM))))
+        ));
+        reloaded.equipArmor(new Armor(
+            "full-plate-1",
+            "Full Plate",
+            Map.of(StatType.ARMOR_CLASS, List.of(new Modifier(9, ModifierType.ARMOR, new ModifierSource("full-plate-1", "Full Plate", SourceType.ITEM)))),
+            1
+        ));
+
+        Character updated = characterStore.save(reloaded);
+        evictAndClear(updated.getId());
+
+        Character afterPartialMutation = characterStore.findById(updated.getId()).orElseThrow();
+        assertEquals(1, afterPartialMutation.getActiveConditions().size());
+        assertEquals("cond-shaken", afterPartialMutation.getActiveConditions().get(0).id());
+        assertEquals(2, afterPartialMutation.getActiveConditions().get(0).durationRounds());
+        assertEquals("Fear", afterPartialMutation.getActiveConditions().get(0).stackingGroup());
+        assertEquals(1, afterPartialMutation.getEquippedItems().size());
+        assertEquals("Belt of Giant Strength +4", afterPartialMutation.getEquippedItems().get(0).name());
+        assertEquals(22, afterPartialMutation.getAttributeScore(StatType.STRENGTH));
+        assertEquals(1, afterPartialMutation.getEquippedArmors().size());
+        assertEquals("full-plate-1", afterPartialMutation.getEquippedArmors().get(0).id());
+        assertEquals(20, afterPartialMutation.getArmorClass()); // 10 + 1 (capped from +2) + 9
+
+        // Remove all remaining conditions and equipment to verify full orphan removal
+        afterPartialMutation.removeConditionById("cond-shaken");
+        afterPartialMutation.unequipItemById("belt-str-2");
+        afterPartialMutation.unequipWeaponById("greatsword-1");
+        afterPartialMutation.unequipArmorById("full-plate-1");
+
+        Character cleared = characterStore.save(afterPartialMutation);
+        evictAndClear(cleared.getId());
+
+        Character emptyCollections = characterStore.findById(cleared.getId()).orElseThrow();
+        assertTrue(emptyCollections.getActiveConditions().isEmpty());
+        assertTrue(emptyCollections.getEquippedItems().isEmpty());
+        assertTrue(emptyCollections.getEquippedWeapons().isEmpty());
+        assertTrue(emptyCollections.getEquippedArmors().isEmpty());
+        assertEquals(18, emptyCollections.getAttributeScore(StatType.STRENGTH));
+        assertEquals(12, emptyCollections.getArmorClass()); // 10 + 2 dex
+    }
+
+    private void evictAndClear(String characterId) {
+        entityManager.flush();
+        entityManager.clear();
+        if (cacheManager != null) {
+            Cache cache = cacheManager.getCache("characters");
+            if (cache != null) {
+                cache.evictIfPresent(characterId);
+            }
+        }
     }
 }

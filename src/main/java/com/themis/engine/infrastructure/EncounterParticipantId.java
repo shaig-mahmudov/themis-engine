@@ -1,12 +1,18 @@
 package com.themis.engine.infrastructure;
 
+import jakarta.persistence.Column;
+import jakarta.persistence.Embeddable;
 import java.io.Serializable;
 import java.util.Objects;
 
+@Embeddable
 public class EncounterParticipantId implements Serializable {
     private static final long serialVersionUID = 1L;
 
+    @Column(name = "encounter_id", nullable = false)
     private String encounterId;
+
+    @Column(name = "combatant_id", nullable = false)
     private String combatantId;
 
     public EncounterParticipantId() {}

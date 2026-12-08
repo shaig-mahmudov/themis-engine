@@ -1,5 +1,6 @@
 package com.themis.engine.api.common.error;
 
+import com.themis.engine.domain.ActionNotAvailableException;
 import jakarta.persistence.OptimisticLockException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
@@ -94,6 +95,22 @@ public class GlobalExceptionHandler {
             List.of()
         );
         return new ResponseEntity<>(error, HttpStatus.CONFLICT);
+    }
+
+    @ExceptionHandler(ActionNotAvailableException.class)
+    public ResponseEntity<ErrorResponse> handleActionNotAvailable(ActionNotAvailableException ex) {
+        List<String> details = ex.getActionType() != null
+            ? List.of("actionType=" + ex.getActionType().name())
+            : List.of();
+
+        ErrorResponse error = new ErrorResponse(
+            LocalDateTime.now(),
+            HttpStatus.BAD_REQUEST.value(),
+            "Action Not Available",
+            ex.getMessage(),
+            details
+        );
+        return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
     }
 
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})

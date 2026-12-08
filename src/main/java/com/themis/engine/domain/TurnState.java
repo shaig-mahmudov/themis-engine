@@ -73,11 +73,11 @@ public class TurnState implements java.io.Serializable {
 
     /**
      * Consumes the specified ActionType.
-     * Throws IllegalStateException if the action cannot be consumed.
+     * Throws {@link ActionNotAvailableException} if the action cannot be consumed.
      */
     public void consume(ActionType actionType) {
         if (!canConsume(actionType)) {
-            throw new IllegalStateException("Cannot consume action type: " + actionType + " in current turn state");
+            throw new ActionNotAvailableException(actionType);
         }
 
         switch (actionType) {

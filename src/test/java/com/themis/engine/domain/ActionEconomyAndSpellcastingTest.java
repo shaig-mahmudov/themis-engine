@@ -106,8 +106,11 @@ class ActionEconomyAndSpellcastingTest {
     void testActionEconomy_InvalidConsumesThrow() {
         TurnState state = wizard.getTurnState();
         state.consume(ActionType.STANDARD);
-        assertThrows(IllegalStateException.class, () -> state.consume(ActionType.STANDARD));
-        assertThrows(IllegalStateException.class, () -> state.consume(ActionType.FULL_ROUND));
+        ActionNotAvailableException stdEx = assertThrows(ActionNotAvailableException.class, () -> state.consume(ActionType.STANDARD));
+        assertEquals(ActionType.STANDARD, stdEx.getActionType());
+
+        ActionNotAvailableException fullEx = assertThrows(ActionNotAvailableException.class, () -> state.consume(ActionType.FULL_ROUND));
+        assertEquals(ActionType.FULL_ROUND, fullEx.getActionType());
     }
 
     @Test

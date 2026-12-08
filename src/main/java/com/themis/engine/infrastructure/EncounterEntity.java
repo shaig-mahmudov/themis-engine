@@ -1,6 +1,8 @@
 package com.themis.engine.infrastructure;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.Fetch;
+import org.hibernate.annotations.FetchMode;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -27,7 +29,8 @@ public class EncounterEntity {
     @Column(name = "active_participant_index", nullable = false)
     private int activeParticipantIndex;
 
-    @OneToMany(mappedBy = "encounter", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OneToMany(mappedBy = "encounter", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @Fetch(FetchMode.SUBSELECT)
     @OrderBy("sortOrder ASC")
     private List<EncounterParticipantEntity> participants = new ArrayList<>();
 

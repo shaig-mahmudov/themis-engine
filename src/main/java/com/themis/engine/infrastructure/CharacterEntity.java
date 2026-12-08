@@ -1,6 +1,8 @@
 package com.themis.engine.infrastructure;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.Fetch;
+import org.hibernate.annotations.FetchMode;
 import java.util.Set;
 import java.util.LinkedHashSet;
 
@@ -72,16 +74,20 @@ public class CharacterEntity {
     @Column(name = "spellcasting_remaining_slots")
     private String spellcastingRemainingSlots;
 
-    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @Fetch(FetchMode.SUBSELECT)
     private Set<CharacterEquippedItemEntity> equippedItems = new LinkedHashSet<>();
 
-    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @Fetch(FetchMode.SUBSELECT)
     private Set<CharacterActiveConditionEntity> activeConditions = new LinkedHashSet<>();
 
-    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @Fetch(FetchMode.SUBSELECT)
     private Set<CharacterEquippedWeaponEntity> equippedWeapons = new LinkedHashSet<>();
 
-    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @Fetch(FetchMode.SUBSELECT)
     private Set<CharacterEquippedArmorEntity> equippedArmors = new LinkedHashSet<>();
 
     @Column(name = "standard_used", nullable = false)

@@ -5,14 +5,17 @@ import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.*;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.OptimisticLockException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,20 +31,31 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
     private final CharacterJpaRepository repository;
     private final ObjectMapper objectMapper;
     private final CacheManager cacheManager;
+    private final EntityManager entityManager;
 
     public PostgresCharacterRepositoryAdapter(CharacterJpaRepository repository, ObjectMapper objectMapper) {
-        this(repository, objectMapper, null);
+        this(repository, objectMapper, null, null);
+    }
+
+    public PostgresCharacterRepositoryAdapter(
+        CharacterJpaRepository repository,
+        ObjectMapper objectMapper,
+        CacheManager cacheManager
+    ) {
+        this(repository, objectMapper, cacheManager, null);
     }
 
     @Autowired
     public PostgresCharacterRepositoryAdapter(
         CharacterJpaRepository repository,
         ObjectMapper objectMapper,
-        CacheManager cacheManager
+        CacheManager cacheManager,
+        EntityManager entityManager
     ) {
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.cacheManager = cacheManager;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -53,7 +67,22 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
         }
         CharacterEntity entity = toEntity(character);
         try {
+            boolean isUpdate = character.getVersion() != null;
             CharacterEntity savedEntity = repository.saveAndFlush(entity);
+            // Inverse @OneToMany child-collection mutations do not dirty columns on the
+            // parent table; force an immediate root @Version increment so concurrent
+            // equipment/condition edits conflict properly and ETags advance deterministically.
+            if (isUpdate && Objects.equals(savedEntity.getVersion(), character.getVersion())) {
+                int updated = repository.incrementVersion(savedEntity.getId(), savedEntity.getVersion());
+                if (updated == 0) {
+                    throw new ObjectOptimisticLockingFailureException(CharacterEntity.class, savedEntity.getId());
+                }
+                if (entityManager != null) {
+                    entityManager.refresh(savedEntity);
+                } else {
+                    savedEntity.setVersion(savedEntity.getVersion() + 1);
+                }
+            }
             return toDomain(savedEntity);
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
             evictCharacterCache(character.getId());
@@ -87,6 +116,22 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
             throw new IllegalArgumentException("ID cannot be null or blank");
         }
         return repository.existsById(id);
+    }
+
+    @Override
+    @Transactional
+    @CacheEvict(value = "characters", key = "#id")
+    public boolean deleteById(String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("ID cannot be null or blank");
+        }
+        Optional<CharacterEntity> existing = repository.findById(id);
+        if (existing.isEmpty()) {
+            return false;
+        }
+        repository.delete(existing.get());
+        repository.flush();
+        return true;
     }
 
     private void evictCharacterCache(String characterId) {

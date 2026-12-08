@@ -8,16 +8,15 @@ import com.themis.engine.api.character.request.CreateCharacterRequest;
 import com.themis.engine.api.character.request.EquipArmorRequest;
 import com.themis.engine.api.character.request.EquipItemRequest;
 import com.themis.engine.api.character.request.EquipWeaponRequest;
-import com.themis.engine.domain.Condition;
-import com.themis.engine.domain.EquippableItem;
-import com.themis.engine.domain.Modifier;
-import com.themis.engine.domain.ModifierSource;
+import com.themis.engine.api.common.dto.ModifierDto;
+import com.themis.engine.api.common.dto.ModifierSourceDto;
 import com.themis.engine.domain.ModifierType;
 import com.themis.engine.domain.SourceType;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.WeaponType;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +28,7 @@ import java.util.Map;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -91,7 +91,7 @@ class CharacterControllerTest {
         EquipItemRequest ring = new EquipItemRequest(
             "ring-protection-1",
             "Ring of Protection +1",
-            Map.of(StatType.ARMOR_CLASS, List.of(new Modifier(1, ModifierType.DEFLECTION, new ModifierSource("ring", "Ring", SourceType.ITEM))))
+            Map.of(StatType.ARMOR_CLASS, List.of(new ModifierDto(1, ModifierType.DEFLECTION, new ModifierSourceDto("ring", "Ring", SourceType.ITEM))))
         );
         mockMvc.perform(post("/api/characters/test-char-2/equip-item")
                 .header("X-API-KEY", "default-dev-key")
@@ -104,7 +104,7 @@ class CharacterControllerTest {
         ApplyConditionRequest shaken = new ApplyConditionRequest(
             "shaken-cond",
             "Shaken",
-            Map.of(StatType.WILL, List.of(new Modifier(-2, ModifierType.UNTYPED, new ModifierSource("fear", "Fear", SourceType.CONDITION)))),
+            Map.of(StatType.WILL, List.of(new ModifierDto(-2, ModifierType.UNTYPED, new ModifierSourceDto("fear", "Fear", SourceType.CONDITION)))),
             null,
             null
         );
@@ -271,7 +271,7 @@ class CharacterControllerTest {
         EquipArmorRequest fullPlate = new EquipArmorRequest(
             "full-plate-1",
             "Full Plate",
-            Map.of(StatType.ARMOR_CLASS, List.of(new Modifier(8, ModifierType.ARMOR, new ModifierSource("plate-1", "Full Plate", SourceType.ITEM)))),
+            Map.of(StatType.ARMOR_CLASS, List.of(new ModifierDto(8, ModifierType.ARMOR, new ModifierSourceDto("plate-1", "Full Plate", SourceType.ITEM)))),
             1
         );
         mockMvc.perform(post("/api/characters/test-char-dex/equip-armor")
@@ -387,7 +387,7 @@ class CharacterControllerTest {
         // 2. Apply condition modifying statistic
         ApplyConditionRequest sickened = new ApplyConditionRequest(
             "cond-sick", "Sickened",
-            Map.of(StatType.FORTITUDE, List.of(new Modifier(-2, ModifierType.UNTYPED, new ModifierSource("cond-sick", "Sickened", SourceType.CONDITION)))),
+            Map.of(StatType.FORTITUDE, List.of(new ModifierDto(-2, ModifierType.UNTYPED, new ModifierSourceDto("cond-sick", "Sickened", SourceType.CONDITION)))),
             null, null
         );
         mockMvc.perform(post("/api/characters/test-char-condition/apply-condition")
@@ -473,6 +473,110 @@ class CharacterControllerTest {
                 .header("X-API-KEY", "default-dev-key"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Cannot rest while dead"));
+    }
+
+    @Test
+    void testEquipItem_InvalidModifierDtoReturnsStructuredFieldErrors() throws Exception {
+        String invalidModifierJson = """
+            {
+              "id": "bad-ring",
+              "name": "Broken Ring",
+              "modifiers": {
+                "ARMOR_CLASS": [
+                  {
+                    "value": 2,
+                    "type": null,
+                    "source": {
+                      "id": " ",
+                      "name": "",
+                      "type": null
+                    }
+                  }
+                ]
+              }
+            }
+            """;
+
+        mockMvc.perform(post("/api/characters/test-char-2/equip-item")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(invalidModifierJson))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors['modifiers[ARMOR_CLASS][0].type']").value("Modifier type cannot be null"))
+                .andExpect(jsonPath("$.fieldErrors['modifiers[ARMOR_CLASS][0].source.id']").value("Modifier source ID cannot be blank"))
+                .andExpect(jsonPath("$.fieldErrors['modifiers[ARMOR_CLASS][0].source.name']").value("Modifier source name cannot be blank"))
+                .andExpect(jsonPath("$.fieldErrors['modifiers[ARMOR_CLASS][0].source.type']").value("Modifier source type cannot be null"));
+    }
+
+    @Test
+    void testEtagIfMatchAndSymmetricDeleteEndpoints() throws Exception {
+        CreateCharacterRequest request = new CreateCharacterRequest(
+            "etag-char-1",
+            "Seelah",
+            2,
+            16, 10, 14, 10, 12, 14,
+            18, 2, 3, 0, 3
+        );
+
+        // Create returns ETag "0"
+        mockMvc.perform(post("/api/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"0\""));
+
+        // Matching If-Match "0" succeeds and increments ETag to "1"
+        EquipItemRequest cloak = new EquipItemRequest(
+            "cloak-1",
+            "Cloak of Resistance +1",
+            Map.of(StatType.WILL, List.of(new ModifierDto(1, ModifierType.RESISTANCE, new ModifierSourceDto("cloak-1", "Cloak", SourceType.ITEM))))
+        );
+        mockMvc.perform(post("/api/characters/etag-char-1/equip-item")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"0\"")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(cloak)))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"1\""));
+
+        // Stale If-Match "0" is rejected with 412 Precondition Failed
+        mockMvc.perform(post("/api/characters/etag-char-1/damage?amount=3")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"0\""))
+                .andExpect(status().isPreconditionFailed())
+                .andExpect(jsonPath("$.status").value(412))
+                .andExpect(jsonPath("$.error").value("Precondition Failed"));
+
+        // Malformed If-Match returns 400 Bad Request
+        mockMvc.perform(post("/api/characters/etag-char-1/damage?amount=3")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "not-a-version"))
+                .andExpect(status().isBadRequest());
+
+        // Symmetric DELETE /items/{itemId} removes equipped item with matching weak ETag W/"1" -> ETag "2"
+        mockMvc.perform(delete("/api/characters/etag-char-1/items/cloak-1")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "W/\"1\""))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"2\""))
+                .andExpect(jsonPath("$.equippedItems").isEmpty());
+
+        // Delete character with stale ETag returns 412, then matching ETag returns 204
+        mockMvc.perform(delete("/api/characters/etag-char-1")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"1\""))
+                .andExpect(status().isPreconditionFailed());
+
+        mockMvc.perform(delete("/api/characters/etag-char-1")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"2\""))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/characters/etag-char-1")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isNotFound());
     }
 
 }

@@ -128,10 +128,11 @@ class PostgresCharacterRepositoryAdapterTest {
         assertEquals(25, original.getCurrentHitPoints());
         assertEquals(2, original.getSpellcastingFeature().getRemainingSlots(2));
 
-        // 6. Persist to DB via adapter
+        // 6. Persist to DB via adapter and evict cache/persistence context to verify true DB reload
         characterStore.save(original);
+        evictAndClear("hero-456");
 
-        // 7. Load from DB
+        // 7. Load from DB (exercises LAZY + SUBSELECT loading inside transaction)
         Optional<Character> loadedOpt = characterStore.findById("hero-456");
         assertTrue(loadedOpt.isPresent());
         Character loaded = loadedOpt.get();
@@ -343,6 +344,12 @@ class PostgresCharacterRepositoryAdapterTest {
         Character fresh = characterStore.findFreshById("fresh-char-1").orElseThrow();
         assertEquals("Harsk", fresh.getName());
         assertEquals(saved.getVersion(), fresh.getVersion());
+
+        // Deleting removes from both DB and cache
+        assertTrue(characterStore.deleteById("fresh-char-1"));
+        assertFalse(characterStore.deleteById("fresh-char-1"));
+        assertFalse(characterStore.existsById("fresh-char-1"));
+        assertTrue(characterStore.findById("fresh-char-1").isEmpty());
     }
 
     private void evictAndClear(String characterId) {

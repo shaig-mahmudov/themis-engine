@@ -5,19 +5,23 @@ import com.themis.engine.domain.Encounter;
 import com.themis.engine.domain.EncounterParticipant;
 import com.themis.engine.domain.EncounterStatus;
 import com.themis.engine.domain.EncounterStore;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.OptimisticLockException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 @Component
@@ -25,15 +29,25 @@ public class PostgresEncounterRepositoryAdapter implements EncounterStore {
 
     private final EncounterJpaRepository repository;
     private final CacheManager cacheManager;
+    private final EntityManager entityManager;
 
     public PostgresEncounterRepositoryAdapter(EncounterJpaRepository repository) {
-        this(repository, null);
+        this(repository, null, null);
+    }
+
+    public PostgresEncounterRepositoryAdapter(EncounterJpaRepository repository, CacheManager cacheManager) {
+        this(repository, cacheManager, null);
     }
 
     @Autowired
-    public PostgresEncounterRepositoryAdapter(EncounterJpaRepository repository, CacheManager cacheManager) {
+    public PostgresEncounterRepositoryAdapter(
+        EncounterJpaRepository repository,
+        CacheManager cacheManager,
+        EntityManager entityManager
+    ) {
         this.repository = repository;
         this.cacheManager = cacheManager;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -45,7 +59,21 @@ public class PostgresEncounterRepositoryAdapter implements EncounterStore {
         }
         EncounterEntity entity = toEntity(encounter);
         try {
+            boolean isUpdate = encounter.getVersion() != null;
             EncounterEntity savedEntity = repository.saveAndFlush(entity);
+            // Adding/updating participants only mutates the inverse child table;
+            // force an immediate root @Version increment so ETags and concurrency checks stay accurate.
+            if (isUpdate && Objects.equals(savedEntity.getVersion(), encounter.getVersion())) {
+                int updated = repository.incrementVersion(savedEntity.getId(), savedEntity.getVersion());
+                if (updated == 0) {
+                    throw new ObjectOptimisticLockingFailureException(EncounterEntity.class, savedEntity.getId());
+                }
+                if (entityManager != null) {
+                    entityManager.refresh(savedEntity);
+                } else {
+                    savedEntity.setVersion(savedEntity.getVersion() + 1);
+                }
+            }
             return toDomain(savedEntity);
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
             evictEncounterCache(encounter.getId());
@@ -70,6 +98,22 @@ public class PostgresEncounterRepositoryAdapter implements EncounterStore {
             throw new IllegalArgumentException("Encounter ID cannot be null or blank");
         }
         return repository.findById(id).map(this::toDomain);
+    }
+
+    @Override
+    @Transactional
+    @CacheEvict(value = "encounters", key = "#id")
+    public boolean deleteById(String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("Encounter ID cannot be null or blank");
+        }
+        Optional<EncounterEntity> existing = repository.findById(id);
+        if (existing.isEmpty()) {
+            return false;
+        }
+        repository.delete(existing.get());
+        repository.flush();
+        return true;
     }
 
     private void evictEncounterCache(String encounterId) {

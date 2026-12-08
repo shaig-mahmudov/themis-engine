@@ -21,4 +21,11 @@ public interface EncounterStore {
      * backing store for state-changing commands.
      */
     Optional<Encounter> findFreshById(String id);
+
+    /**
+     * Deletes an encounter by its unique ID if present.
+     *
+     * @return true if the encounter existed and was deleted, false otherwise
+     */
+    boolean deleteById(String id);
 }

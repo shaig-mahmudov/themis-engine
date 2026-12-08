@@ -17,12 +17,17 @@ import java.security.MessageDigest;
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private final String expectedApiKey;
     private final ObjectMapper objectMapper;
+    private final boolean openApiPublic;
 
     public ApiKeyAuthFilter(String expectedApiKey) {
-        this(expectedApiKey, new ObjectMapper().findAndRegisterModules());
+        this(expectedApiKey, new ObjectMapper().findAndRegisterModules(), false);
     }
 
     public ApiKeyAuthFilter(String expectedApiKey, ObjectMapper objectMapper) {
+        this(expectedApiKey, objectMapper, false);
+    }
+
+    public ApiKeyAuthFilter(String expectedApiKey, ObjectMapper objectMapper, boolean openApiPublic) {
         if (expectedApiKey == null || expectedApiKey.isBlank()) {
             throw new IllegalStateException("THEMIS_API_KEY must be configured");
         }
@@ -31,14 +36,24 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         }
         this.expectedApiKey = expectedApiKey;
         this.objectMapper = objectMapper;
+        this.openApiPublic = openApiPublic;
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = normalizedPath(request);
-        return path.equals("/actuator/health")
+        if (path.equals("/actuator/health")
             || path.startsWith("/actuator/health/")
-            || path.equals("/error");
+            || path.equals("/error")) {
+            return true;
+        }
+        if (openApiPublic) {
+            return path.equals("/v3/api-docs")
+                || path.startsWith("/v3/api-docs/")
+                || path.equals("/swagger-ui.html")
+                || path.startsWith("/swagger-ui/");
+        }
+        return false;
     }
 
     @Override

@@ -6,12 +6,12 @@ import com.themis.engine.api.character.request.EquipArmorRequest;
 import com.themis.engine.api.character.request.EquipItemRequest;
 import com.themis.engine.api.character.request.EquipWeaponRequest;
 import com.themis.engine.api.character.response.CharacterResponse;
+import com.themis.engine.api.common.dto.ModifierDto;
+import com.themis.engine.api.common.dto.ModifierSourceDto;
 import com.themis.engine.domain.Armor;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.Condition;
 import com.themis.engine.domain.EquippableItem;
-import com.themis.engine.domain.Modifier;
-import com.themis.engine.domain.ModifierSource;
 import com.themis.engine.domain.ModifierType;
 import com.themis.engine.domain.SourceType;
 import com.themis.engine.domain.SpellcastingFeature;
@@ -56,7 +56,11 @@ class CharacterApiMapperTest {
     @Test
     void testToDomain_EquipItemRequest() {
         EquipItemRequest request = new EquipItemRequest(
-            "item-1", "Ring", Map.of()
+            "item-1",
+            "Ring",
+            Map.of(StatType.ARMOR_CLASS, List.of(
+                new ModifierDto(1, ModifierType.DEFLECTION, new ModifierSourceDto("item-1", "Ring", SourceType.ITEM))
+            ))
         );
 
         EquippableItem item = mapper.toDomain(request);
@@ -64,6 +68,9 @@ class CharacterApiMapperTest {
         assertNotNull(item);
         assertEquals("item-1", item.id());
         assertEquals("Ring", item.name());
+        assertEquals(1, item.getModifiersFor(StatType.ARMOR_CLASS).size());
+        assertEquals(ModifierType.DEFLECTION, item.getModifiersFor(StatType.ARMOR_CLASS).get(0).type());
+        assertEquals("item-1", item.getModifiersFor(StatType.ARMOR_CLASS).get(0).source().id());
     }
 
     @Test

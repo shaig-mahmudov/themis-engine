@@ -77,13 +77,13 @@ public class CombatCommandServiceRetryTest {
         Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2);
         attacker.equipWeapon(weapon);
 
-        when(characterStore.findById("attacker")).thenAnswer(invocation -> {
+        when(characterStore.findFreshById("attacker")).thenAnswer(invocation -> {
             Character freshAttacker = new Character("attacker", "Attacker", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0);
             Weapon w = new Weapon("weapon", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2);
             freshAttacker.equipWeapon(w);
             return Optional.of(freshAttacker);
         });
-        when(characterStore.findById("target")).thenAnswer(invocation ->
+        when(characterStore.findFreshById("target")).thenAnswer(invocation ->
             Optional.of(new Character("target", "Target", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0))
         );
 

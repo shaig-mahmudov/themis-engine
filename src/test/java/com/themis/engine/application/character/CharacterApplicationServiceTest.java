@@ -3,6 +3,7 @@ package com.themis.engine.application.character;
 import com.themis.engine.application.character.command.ConfigureSpellcastingCommand;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
+import com.themis.engine.domain.ResourceAlreadyExistsException;
 import com.themis.engine.domain.StatType;
 import org.junit.jupiter.api.Test;
 
@@ -20,10 +21,23 @@ import static org.mockito.Mockito.when;
 class CharacterApplicationServiceTest {
 
     @Test
+    void createCharacterRejectsDuplicateIdWithoutSaving() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        Character character = character("character-1");
+        when(characterStore.existsById("character-1")).thenReturn(true);
+
+        assertThatThrownBy(() -> new CharacterCommandService(characterStore).createCharacter(character))
+            .isInstanceOf(ResourceAlreadyExistsException.class)
+            .hasMessage("Character already exists: character-1");
+
+        verify(characterStore, never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void commandServiceUpdatesAndSavesCharacterWithoutSpringTransactionProxy() {
         CharacterStore characterStore = mock(CharacterStore.class);
         Character character = character("character-1");
-        when(characterStore.findById("character-1")).thenReturn(Optional.of(character));
+        when(characterStore.findFreshById("character-1")).thenReturn(Optional.of(character));
         when(characterStore.save(character)).thenReturn(character);
 
         CharacterCommandService service = new CharacterCommandService(characterStore);
@@ -38,7 +52,7 @@ class CharacterApplicationServiceTest {
     @Test
     void commandServiceReturnsEmptyAndDoesNotSaveWhenCharacterIsMissing() {
         CharacterStore characterStore = mock(CharacterStore.class);
-        when(characterStore.findById("missing")).thenReturn(Optional.empty());
+        when(characterStore.findFreshById("missing")).thenReturn(Optional.empty());
 
         Optional<Character> result = new CharacterCommandService(characterStore).healCharacter("missing", 2);
 
@@ -50,7 +64,7 @@ class CharacterApplicationServiceTest {
     void removeConditionCallsRemoveConditionByIdAndSaves() {
         CharacterStore characterStore = mock(CharacterStore.class);
         Character character = mock(Character.class);
-        when(characterStore.findById("character-1")).thenReturn(Optional.of(character));
+        when(characterStore.findFreshById("character-1")).thenReturn(Optional.of(character));
         when(characterStore.save(character)).thenReturn(character);
 
         Optional<Character> result = new CharacterCommandService(characterStore).removeCondition("character-1", "cond-1");
@@ -69,12 +83,28 @@ class CharacterApplicationServiceTest {
     @Test
     void removeConditionReturnsEmptyAndDoesNotSaveWhenCharacterIsMissing() {
         CharacterStore characterStore = mock(CharacterStore.class);
-        when(characterStore.findById("missing")).thenReturn(Optional.empty());
+        when(characterStore.findFreshById("missing")).thenReturn(Optional.empty());
 
         Optional<Character> result = new CharacterCommandService(characterStore).removeCondition("missing", "cond-1");
 
         assertThat(result).isEmpty();
         verify(characterStore, never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void restCharacterDelegatesToDomainRestAndSaves() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        Character character = character("character-1");
+        character.damage(15); // unconscious at -5 HP
+        when(characterStore.findFreshById("character-1")).thenReturn(Optional.of(character));
+        when(characterStore.save(character)).thenReturn(character);
+
+        Optional<Character> result = new CharacterCommandService(characterStore).restCharacter("character-1");
+
+        assertThat(result).containsSame(character);
+        assertThat(character.getCurrentDamage()).isZero();
+        assertThat(character.getCurrentHitPoints()).isEqualTo(10);
+        verify(characterStore).save(character);
     }
 
     @Test
@@ -131,7 +161,7 @@ class CharacterApplicationServiceTest {
     void configureSpellcastingConfiguresAndSavesCharacter() {
         CharacterStore characterStore = mock(CharacterStore.class);
         Character character = character("character-1");
-        when(characterStore.findById("character-1")).thenReturn(Optional.of(character));
+        when(characterStore.findFreshById("character-1")).thenReturn(Optional.of(character));
         when(characterStore.save(character)).thenReturn(character);
 
         Optional<Character> result = new CharacterCommandService(characterStore).configureSpellcasting(

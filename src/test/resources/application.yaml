@@ -25,7 +25,9 @@ themis:
   cors:
     allowed-origins: ${THEMIS_CORS_ALLOWED_ORIGINS:http://localhost:3000}
   rate-limit:
+    store: ${THEMIS_RATE_LIMIT_STORE:memory}
     trust-forwarded-headers: ${THEMIS_TRUST_FORWARDED_HEADERS:true}
+    trusted-proxy-hops: ${THEMIS_RATE_LIMIT_TRUSTED_PROXY_HOPS:1}
     max-clients: ${THEMIS_RATE_LIMIT_MAX_CLIENTS:256}
 
 management:

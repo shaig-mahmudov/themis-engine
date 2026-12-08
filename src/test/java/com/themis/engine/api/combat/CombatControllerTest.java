@@ -173,4 +173,23 @@ class CombatControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("Malformed Request Body"));
     }
+
+    @Test
+    void testResolveAttack_MissingCombatantReturns404NotFound() throws Exception {
+        ResolveAttackRequest missingAttacker = new ResolveAttackRequest(
+            "nonexistent-attacker",
+            "nonexistent-target",
+            "lswd",
+            12
+        );
+
+        mockMvc.perform(post("/api/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(missingAttacker)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.error").value("Not Found"))
+                .andExpect(jsonPath("$.message").value("Attacker character not found: nonexistent-attacker"));
+    }
 }

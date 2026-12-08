@@ -11,6 +11,7 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,9 +71,32 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
         return repository.findById(id).map(this::toDomain);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Character> findFreshById(String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("ID cannot be null or blank");
+        }
+        return repository.findById(id).map(this::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsById(String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("ID cannot be null or blank");
+        }
+        return repository.existsById(id);
+    }
+
     private void evictCharacterCache(String characterId) {
         if (cacheManager != null && characterId != null) {
             Cache cache = cacheManager.getCache("characters");
+            // Unwrap TransactionAwareCacheDecorator so eviction executes immediately
+            // even when the surrounding transaction is about to roll back.
+            if (cache instanceof TransactionAwareCacheDecorator decorator) {
+                cache = decorator.getTargetCache();
+            }
             if (cache != null) {
                 cache.evictIfPresent(characterId);
             }

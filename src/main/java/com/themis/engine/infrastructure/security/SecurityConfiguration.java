@@ -1,8 +1,11 @@
 package com.themis.engine.infrastructure.security;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -26,11 +29,37 @@ public class SecurityConfiguration {
     @Value("${themis.rate-limit.trust-forwarded-headers:false}")
     private boolean trustForwardedHeaders;
 
+    @Value("${themis.rate-limit.trusted-proxy-hops:1}")
+    private int trustedProxyHops;
+
     @Value("${themis.rate-limit.max-clients:10000}")
     private int maxRateLimitClients;
 
+    @Value("${themis.rate-limit.store:memory}")
+    private String rateLimitStore;
+
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public RateLimitBackend rateLimitBackend(ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
+        InMemoryRateLimitBackend localFallback = new InMemoryRateLimitBackend(maxRateLimitClients);
+        if ("redis".equalsIgnoreCase(rateLimitStore)) {
+            StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+            if (redisTemplate == null) {
+                throw new IllegalStateException("themis.rate-limit.store=redis requires a configured StringRedisTemplate");
+            }
+            return new RedisRateLimitBackend(redisTemplate, localFallback);
+        }
+        if (!"memory".equalsIgnoreCase(rateLimitStore)) {
+            throw new IllegalStateException("Unsupported themis.rate-limit.store value: " + rateLimitStore);
+        }
+        return localFallback;
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(
+        HttpSecurity http,
+        RateLimitBackend rateLimitBackend,
+        ObjectMapper objectMapper
+    ) throws Exception {
         List<String> corsOrigins = allowedOrigins.stream().map(String::trim).filter(origin -> !origin.isBlank()).toList();
         if (corsOrigins.isEmpty() || corsOrigins.contains("*")) {
             throw new IllegalStateException("Configure an explicit THEMIS_CORS_ALLOWED_ORIGINS allowlist");
@@ -43,7 +72,7 @@ public class SecurityConfiguration {
                 config.setAllowedOrigins(corsOrigins);
                 config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
                 config.setAllowedHeaders(List.of("Content-Type", "X-API-KEY", "If-Match"));
-                config.setExposedHeaders(List.of("ETag"));
+                config.setExposedHeaders(List.of("ETag", RateLimitFilter.HEADER_RATE_LIMIT_REMAINING));
                 config.setAllowCredentials(false);
                 config.setMaxAge(3600L);
                 return config;
@@ -51,12 +80,14 @@ public class SecurityConfiguration {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                .requestMatchers("/actuator/prometheus").permitAll()
                 .requestMatchers("/error").permitAll()
                 .anyRequest().authenticated()
             )
-            .addFilterBefore(new ApiKeyAuthFilter(apiKey), UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(new RateLimitFilter(trustForwardedHeaders, maxRateLimitClients), ApiKeyAuthFilter.class);
+            .addFilterBefore(new ApiKeyAuthFilter(apiKey, objectMapper), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(
+                new RateLimitFilter(rateLimitBackend, trustForwardedHeaders, trustedProxyHops, objectMapper),
+                ApiKeyAuthFilter.class
+            );
 
         return http.build();
     }

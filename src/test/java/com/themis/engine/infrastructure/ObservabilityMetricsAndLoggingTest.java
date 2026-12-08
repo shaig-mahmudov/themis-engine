@@ -83,7 +83,8 @@ class ObservabilityMetricsAndLoggingTest {
                 .content(objectMapper.writeValueAsString(attackReq)))
             .andExpect(status().isOk());
 
-        mockMvc.perform(get("/actuator/prometheus"))
+        mockMvc.perform(get("/actuator/prometheus")
+                .header("X-API-KEY", "default-dev-key"))
             .andExpect(status().isOk())
             .andExpect(content().string(org.hamcrest.Matchers.containsString("themis_combat_attack_count_total")))
             .andExpect(content().string(org.hamcrest.Matchers.containsString("themis_combat_attack_time_seconds")));
@@ -101,11 +102,11 @@ class ObservabilityMetricsAndLoggingTest {
         Character target = new Character("mdc-target", "Goblin", 1, 10, 10, 10, 10, 10, 10, 10, 0, 0, 0, 0);
 
         AtomicReference<String> observedCharacterId = new AtomicReference<>();
-        when(store.findById("mdc-attacker")).thenAnswer(inv -> {
+        when(store.findFreshById("mdc-attacker")).thenAnswer(inv -> {
             observedCharacterId.set(MDC.get("characterId"));
             return Optional.of(attacker);
         });
-        when(store.findById("mdc-target")).thenReturn(Optional.of(target));
+        when(store.findFreshById("mdc-target")).thenReturn(Optional.of(target));
         when(store.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         CombatCommandService service = new CombatCommandService(store, new RuleEngine(), rng, registry);
@@ -139,7 +140,7 @@ class ObservabilityMetricsAndLoggingTest {
         assertThat(registry.counter(EncounterCommandService.METRIC_ENCOUNTER_CREATED).count()).isEqualTo(1.0);
 
         AtomicReference<String> observedEncounterId = new AtomicReference<>();
-        when(encounterStore.findById(created.getId())).thenAnswer(inv -> {
+        when(encounterStore.findFreshById(created.getId())).thenAnswer(inv -> {
             observedEncounterId.set(MDC.get("encounterId"));
             return Optional.of(created);
         });

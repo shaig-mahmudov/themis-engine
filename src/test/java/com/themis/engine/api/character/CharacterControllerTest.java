@@ -406,4 +406,73 @@ class CharacterControllerTest {
                 .andExpect(jsonPath("$.activeConditions").isEmpty());
     }
 
+    @Test
+    void testCreateCharacter_DuplicateIdReturns409Conflict() throws Exception {
+        CreateCharacterRequest request = new CreateCharacterRequest(
+            "duplicate-char-id",
+            "Valeros",
+            1,
+            14, 12, 12, 10, 10, 10,
+            10, 1, 2, 0, 0
+        );
+
+        mockMvc.perform(post("/api/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.error").value("Conflict"))
+                .andExpect(jsonPath("$.message").value("Character already exists: duplicate-char-id"));
+    }
+
+    @Test
+    void testRestCharacter_FromNegativeHpRestoresFullHp_AndRejectsDeadCharacter() throws Exception {
+        CreateCharacterRequest request = new CreateCharacterRequest(
+            "rest-test-char",
+            "Kyra",
+            1,
+            10, 10, 12, 10, 14, 10, // CON 12 (+1), Max HP = 11
+            10, 0, 2, 0, 2
+        );
+        mockMvc.perform(post("/api/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated());
+
+        // Deal 15 damage -> current HP = -4 (unconscious, not dead since CON=12)
+        mockMvc.perform(post("/api/characters/rest-test-char/damage?amount=15")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentHitPoints").value(-4))
+                .andExpect(jsonPath("$.isConscious").value(false))
+                .andExpect(jsonPath("$.isDead").value(false));
+
+        // Rest should heal all accumulated damage (back to 11/11 HP)
+        mockMvc.perform(post("/api/characters/rest-test-char/rest")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentDamage").value(0))
+                .andExpect(jsonPath("$.currentHitPoints").value(11))
+                .andExpect(jsonPath("$.isConscious").value(true));
+
+        // Deal lethal damage (11 + 12 = 23) -> dead; rest should be rejected with 400
+        mockMvc.perform(post("/api/characters/rest-test-char/damage?amount=23")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isDead").value(true));
+
+        mockMvc.perform(post("/api/characters/rest-test-char/rest")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Cannot rest while dead"));
+    }
+
 }

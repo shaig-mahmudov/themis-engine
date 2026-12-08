@@ -12,7 +12,13 @@ public interface EncounterStore {
     Encounter save(Encounter encounter);
 
     /**
-     * Retrieves an encounter by its unique ID.
+     * Retrieves an encounter by its unique ID (may be served from cache).
      */
     Optional<Encounter> findById(String id);
+
+    /**
+     * Retrieves the authoritative, uncached encounter state directly from the
+     * backing store for state-changing commands.
+     */
+    Optional<Encounter> findFreshById(String id);
 }

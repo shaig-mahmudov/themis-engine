@@ -6,6 +6,7 @@ import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.AttackResult;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
+import com.themis.engine.domain.ResourceNotFoundException;
 import com.themis.engine.domain.RuleEngine;
 import com.themis.engine.domain.Weapon;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -168,12 +169,12 @@ public class CombatCommandService {
                 throw new IllegalArgumentException("d20 roll must be between 1 and 20");
             }
 
-            Character attacker = characterStore.findById(attackerId)
-                .orElseThrow(() -> new IllegalArgumentException("Attacker character not found: " + attackerId));
+            Character attacker = characterStore.findFreshById(attackerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Attacker character not found: " + attackerId));
             Character target = attackerId.equals(targetId)
                 ? attacker
-                : characterStore.findById(targetId)
-                    .orElseThrow(() -> new IllegalArgumentException("Target character not found: " + targetId));
+                : characterStore.findFreshById(targetId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Target character not found: " + targetId));
 
             Weapon weapon = attacker.getEquippedWeapons().stream()
                 .filter(w -> w.id().equals(weaponId))
@@ -194,7 +195,7 @@ public class CombatCommandService {
 
             int roll = d20Roll != null ? d20Roll : activeRandom.nextInt(1, 21);
             AttackResult result = ruleEngine.resolveAttack(attacker, weapon, target, roll, activeRandom);
-            attacker.getTurnState().consume(ActionType.STANDARD);
+            attacker.consumeAction(ActionType.STANDARD);
 
             characterStore.save(attacker);
             if (target != attacker) {

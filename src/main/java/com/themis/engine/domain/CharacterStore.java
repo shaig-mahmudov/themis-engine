@@ -12,7 +12,19 @@ public interface CharacterStore {
     Character save(Character character);
 
     /**
-     * Retrieves a character by their unique ID.
+     * Retrieves a character by their unique ID (may be served from cache).
      */
     Optional<Character> findById(String id);
+
+    /**
+     * Retrieves the authoritative, uncached character state directly from the
+     * backing store for state-changing commands.
+     */
+    Optional<Character> findFreshById(String id);
+
+    /**
+     * Checks whether a character with the given unique ID already exists in the
+     * backing store.
+     */
+    boolean existsById(String id);
 }

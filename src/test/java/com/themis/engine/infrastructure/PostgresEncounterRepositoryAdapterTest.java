@@ -1,9 +1,9 @@
 package com.themis.engine.infrastructure;
 
+import com.themis.engine.IntegrationTest;
 import com.themis.engine.domain.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -11,7 +11,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+@IntegrationTest
 @Transactional
 class PostgresEncounterRepositoryAdapterTest {
 

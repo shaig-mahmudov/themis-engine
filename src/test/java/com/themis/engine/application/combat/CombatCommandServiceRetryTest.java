@@ -5,14 +5,17 @@ import com.themis.engine.domain.AttackResult;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
 import com.themis.engine.domain.DiceRoll;
+import com.themis.engine.domain.RuleEngine;
 import com.themis.engine.domain.Weapon;
 import com.themis.engine.domain.WeaponType;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
-import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.retry.annotation.EnableRetry;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 
 import java.util.Map;
 import java.util.Optional;
@@ -22,23 +25,54 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+@SpringJUnitConfig(classes = CombatCommandServiceRetryTest.RetryTestConfig.class)
 public class CombatCommandServiceRetryTest {
+
+    @Configuration
+    @EnableRetry
+    static class RetryTestConfig {
+        @Bean
+        CharacterStore characterStore() {
+            return mock(CharacterStore.class);
+        }
+
+        @Bean
+        RandomGenerator randomGenerator() {
+            return mock(RandomGenerator.class);
+        }
+
+        @Bean
+        RuleEngine ruleEngine() {
+            return new RuleEngine();
+        }
+
+        @Bean
+        CombatCommandService combatCommandService(
+            CharacterStore characterStore,
+            RuleEngine ruleEngine,
+            RandomGenerator randomGenerator
+        ) {
+            return new CombatCommandService(characterStore, ruleEngine, randomGenerator);
+        }
+    }
 
     @Autowired
     private CombatCommandService combatCommandService;
 
-    @MockBean
+    @Autowired
     private CharacterStore characterStore;
 
-    @MockBean
+    @Autowired
     private RandomGenerator randomGenerator;
+
+    @BeforeEach
+    void resetMocks() {
+        reset(characterStore, randomGenerator);
+    }
 
     @Test
     void shouldRetainRandomResultsAcrossRetries() {
         Character attacker = new Character("attacker", "Attacker", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0);
-        Character target = new Character("target", "Target", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0);
 
         Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2);
         attacker.equipWeapon(weapon);
@@ -49,9 +83,9 @@ public class CombatCommandServiceRetryTest {
             freshAttacker.equipWeapon(w);
             return Optional.of(freshAttacker);
         });
-        when(characterStore.findById("target")).thenAnswer(invocation -> {
-            return Optional.of(new Character("target", "Target", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0));
-        });
+        when(characterStore.findById("target")).thenAnswer(invocation ->
+            Optional.of(new Character("target", "Target", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0))
+        );
 
         // Mock random behavior
         when(randomGenerator.nextInt(1, 21)).thenReturn(20).thenReturn(19); // attack roll (20), confirm roll (19)

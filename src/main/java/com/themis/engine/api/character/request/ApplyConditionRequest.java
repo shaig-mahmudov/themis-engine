@@ -1,6 +1,8 @@
 package com.themis.engine.api.character.request;
 
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import java.util.List;
 import java.util.Map;
 import com.themis.engine.domain.StatType;
@@ -16,8 +18,12 @@ public record ApplyConditionRequest(
     @NotBlank(message = "Condition Name cannot be blank")
     String name,
 
-    Map<StatType, List<Modifier>> modifiers,
+    Map<
+        @NotNull(message = "Modifier stat type cannot be null") StatType,
+        @NotNull(message = "Modifier list cannot be null") List<@NotNull(message = "Modifier entry cannot be null") Modifier>
+    > modifiers,
 
+    @Min(value = 1, message = "Duration rounds must be at least 1")
     Integer durationRounds,
 
     String stackingGroup

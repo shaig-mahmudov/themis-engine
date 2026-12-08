@@ -133,7 +133,72 @@ class CharacterControllerTest {
                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("Validation Failed"))
-                .andExpect(jsonPath("$.message").value("Input validation failed for request body"));
+                .andExpect(jsonPath("$.message").value("Input validation failed for request body"))
+                .andExpect(jsonPath("$.fieldErrors.name").value("Character Name cannot be blank"))
+                .andExpect(jsonPath("$.fieldErrors.level").value("Character Level must be at least 1"))
+                .andExpect(jsonPath("$.details").isNotEmpty());
+    }
+
+    @Test
+    void testCreateCharacter_MalformedJsonReturns400() throws Exception {
+        mockMvc.perform(post("/api/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"id\": \"c1\", \"level\": \"not-a-number\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Malformed Request Body"));
+    }
+
+    @Test
+    void testConfigureSpellcasting_NegativeSlotCountRejectedAtBoundary() throws Exception {
+        ConfigureSpellcastingRequest request = new ConfigureSpellcastingRequest(
+            1, "INTELLIGENCE", Arrays.asList(3, -1, 0, 0, 0, 0, 0, 0, 0, 0)
+        );
+
+        mockMvc.perform(post("/api/characters/test-wizard/spellcasting")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors['maxSlots[1]']").value("Slot count cannot be negative"));
+    }
+
+    @Test
+    void testApplyCondition_NonPositiveDurationRejectedAtBoundary() throws Exception {
+        ApplyConditionRequest request = new ApplyConditionRequest(
+            "cond-1", "Shaken", Map.of(), 0, null
+        );
+
+        mockMvc.perform(post("/api/characters/test-char-2/apply-condition")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors.durationRounds").value("Duration rounds must be at least 1"));
+    }
+
+    @Test
+    void testEquipWeapon_InvalidDiceNotationRejectedAtBoundary() throws Exception {
+        EquipWeaponRequest request = new EquipWeaponRequest(
+            "bad-dice", "Broken Sword", WeaponType.MELEE, Map.of(), "invalid-dice", 19, 2
+        );
+
+        mockMvc.perform(post("/api/characters/test-char-2/equip-weapon")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors.damageRoll").exists());
+    }
+
+    @Test
+    void testUnequipItem_BlankItemIdRejectedAtBoundary() throws Exception {
+        mockMvc.perform(post("/api/characters/test-char-2/unequip-item?itemId= ")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

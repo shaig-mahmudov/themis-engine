@@ -141,4 +141,31 @@ class EncounterControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
     }
+
+    @Test
+    void testStartEncounter_InvalidManualRollRejectedAtBoundary() throws Exception {
+        StartEncounterRequest invalidStart = new StartEncounterRequest(Map.of("char-v", 25));
+
+        mockMvc.perform(post("/api/encounters/enc-1/start")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(invalidStart)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors['manualRolls[char-v]']").value("Manual initiative roll cannot be greater than 20"));
+    }
+
+    @Test
+    void testAddParticipant_InvalidPayloadRejectedWithFieldErrors() throws Exception {
+        AddParticipantRequest invalidParticipant = new AddParticipantRequest(" ", null, null, null);
+
+        mockMvc.perform(post("/api/encounters/enc-1/participants")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(invalidParticipant)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors.combatantId").value("Combatant ID cannot be blank"))
+                .andExpect(jsonPath("$.fieldErrors.combatantType").value("Combatant Type cannot be null"));
+    }
 }

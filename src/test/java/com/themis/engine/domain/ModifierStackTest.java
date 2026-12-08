@@ -122,6 +122,30 @@ class ModifierStackTest {
     }
 
     @Test
+    void testSameSourceIdentityWithDifferentDisplayNamesDoesNotStack() {
+        stack.add(new Modifier(1, ModifierType.DODGE, new ModifierSource("haste", "Haste", SourceType.SPELL)));
+        stack.add(new Modifier(3, ModifierType.DODGE, new ModifierSource("haste", "Haste (Extended)", SourceType.SPELL)));
+        assertEquals(3, stack.getTotal());
+        assertEquals(3, stack.getEffectiveValue());
+    }
+
+    @Test
+    void testSameSourceIdWithDifferentSourceTypesCanStackWhenTypeIsStackable() {
+        stack.add(new Modifier(1, ModifierType.DODGE, new ModifierSource("nimble", "Nimble Feat", SourceType.FEAT)));
+        stack.add(new Modifier(2, ModifierType.DODGE, new ModifierSource("nimble", "Nimble Spell", SourceType.SPELL)));
+        assertEquals(3, stack.getEffectiveValue());
+    }
+
+    @Test
+    void testMultipleNonStackableArmorAndDeflectionModifiersTakeHighestOnly() {
+        stack.add(new Modifier(4, ModifierType.ARMOR, new ModifierSource("chain-shirt", "Chain Shirt", SourceType.ITEM)));
+        stack.add(new Modifier(8, ModifierType.ARMOR, new ModifierSource("full-plate", "Full Plate", SourceType.ITEM)));
+        stack.add(new Modifier(1, ModifierType.DEFLECTION, new ModifierSource("ring-1", "Ring +1", SourceType.ITEM)));
+        stack.add(new Modifier(3, ModifierType.DEFLECTION, new ModifierSource("shield-of-faith", "Shield of Faith", SourceType.SPELL)));
+        assertEquals(11, stack.getEffectiveValue());
+    }
+
+    @Test
     void testModifierDeserialization() throws Exception {
         com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         String json = "{\"value\":2,\"type\":\"ENHANCEMENT\",\"source\":{\"id\":\"belt-strength\",\"name\":\"Belt of Giant Strength\",\"type\":\"ITEM\"}}";

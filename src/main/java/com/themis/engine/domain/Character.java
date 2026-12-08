@@ -230,17 +230,38 @@ public class Character implements java.io.Serializable {
         return currentDamage;
     }
 
+    private static final ModifierSource BASE_DEXTERITY_AC_SOURCE =
+        new ModifierSource("attribute-dexterity", "Dexterity", SourceType.GENERIC);
+
     public int getArmorClass() {
         int dexModifier = getAttributeModifier(StatType.DEXTERITY);
+
+        // Separate any explicit DEXTERITY-typed AC modifiers from other AC modifiers so that
+        // non-stacking DEXTERITY rules and armor maxDexterityBonus caps apply uniformly.
+        ModifierStack dexAcStack = new ModifierStack();
+        dexAcStack.add(new Modifier(dexModifier, ModifierType.DEXTERITY, BASE_DEXTERITY_AC_SOURCE));
+        ModifierStack otherAcStack = new ModifierStack();
+
+        for (Modifier mod : armorClass.getModifierStack().getModifiers()) {
+            if (mod.type() == ModifierType.DEXTERITY) {
+                dexAcStack.add(mod);
+            } else {
+                otherAcStack.add(mod);
+            }
+        }
+
+        int effectiveDexModifier = dexAcStack.getTotal();
+
         Integer minMaxDex = equippedArmors.stream()
             .map(Armor::maxDexterityBonus)
             .filter(java.util.Objects::nonNull)
             .reduce(Integer::min)
             .orElse(null);
-        if (minMaxDex != null && dexModifier > minMaxDex) {
-            dexModifier = minMaxDex;
+        if (minMaxDex != null && effectiveDexModifier > minMaxDex) {
+            effectiveDexModifier = minMaxDex;
         }
-        return armorClass.getValue(dexModifier);
+
+        return armorClass.getBaseValue() + effectiveDexModifier + otherAcStack.getTotal();
     }
 
     public int getSave(StatType saveType) {

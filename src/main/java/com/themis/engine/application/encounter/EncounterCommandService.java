@@ -8,6 +8,7 @@ import com.themis.engine.domain.CombatantType;
 import com.themis.engine.domain.Encounter;
 import com.themis.engine.domain.EncounterParticipant;
 import com.themis.engine.domain.EncounterStore;
+import com.themis.engine.domain.ResourceNotFoundException;
 import com.themis.engine.domain.StatType;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -123,15 +124,15 @@ public class EncounterCommandService {
         }
 
         try {
-            Encounter encounter = encounterStore.findById(encounterId)
-                .orElseThrow(() -> new IllegalArgumentException("Encounter not found: " + encounterId));
+            Encounter encounter = encounterStore.findFreshById(encounterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
 
             int dexterityModifier = 0;
             String name = manualName;
 
             if (combatantType == CombatantType.CHARACTER) {
-                Character character = characterStore.findById(combatantId)
-                    .orElseThrow(() -> new IllegalArgumentException("Character not found: " + combatantId));
+                Character character = characterStore.findFreshById(combatantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Character not found: " + combatantId));
                 dexterityModifier = character.getAttributeModifier(StatType.DEXTERITY);
                 name = character.getName();
             } else {
@@ -178,12 +179,12 @@ public class EncounterCommandService {
         }
 
         try {
-            Encounter encounter = encounterStore.findById(encounterId)
-                .orElseThrow(() -> new IllegalArgumentException("Encounter not found: " + encounterId));
+            Encounter encounter = encounterStore.findFreshById(encounterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
 
             Function<String, Integer> dexModLookup = combatantId -> {
-                Character character = characterStore.findById(combatantId)
-                    .orElseThrow(() -> new IllegalArgumentException("Character not found: " + combatantId));
+                Character character = characterStore.findFreshById(combatantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Character not found: " + combatantId));
                 return character.getAttributeModifier(StatType.DEXTERITY);
             };
 
@@ -209,8 +210,8 @@ public class EncounterCommandService {
         }
 
         try {
-            Encounter encounter = encounterStore.findById(encounterId)
-                .orElseThrow(() -> new IllegalArgumentException("Encounter not found: " + encounterId));
+            Encounter encounter = encounterStore.findFreshById(encounterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
 
             encounter.nextTurn();
             triggerStartTurnIfCharacter(encounter);
@@ -239,8 +240,8 @@ public class EncounterCommandService {
         }
 
         try {
-            Encounter encounter = encounterStore.findById(encounterId)
-                .orElseThrow(() -> new IllegalArgumentException("Encounter not found: " + encounterId));
+            Encounter encounter = encounterStore.findFreshById(encounterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
 
             encounter.end();
             Encounter saved = encounterStore.save(encounter);
@@ -261,8 +262,8 @@ public class EncounterCommandService {
             String prevCharacterId = MDC.get("characterId");
             MDC.put("characterId", characterId);
             try {
-                Character character = characterStore.findById(characterId)
-                    .orElseThrow(() -> new IllegalArgumentException("Active character participant not found in CharacterStore: " + characterId));
+                Character character = characterStore.findFreshById(characterId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Active character participant not found in CharacterStore: " + characterId));
                 character.startTurn();
                 characterStore.save(character);
             } finally {

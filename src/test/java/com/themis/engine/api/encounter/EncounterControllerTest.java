@@ -168,4 +168,19 @@ class EncounterControllerTest {
                 .andExpect(jsonPath("$.fieldErrors.combatantId").value("Combatant ID cannot be blank"))
                 .andExpect(jsonPath("$.fieldErrors.combatantType").value("Combatant Type cannot be null"));
     }
+
+    @Test
+    void testEncounterMutations_MissingEncounterReturns404NotFound() throws Exception {
+        mockMvc.perform(post("/api/encounters/does-not-exist/next-turn")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.error").value("Not Found"))
+                .andExpect(jsonPath("$.message").value("Encounter not found: does-not-exist"));
+
+        mockMvc.perform(post("/api/encounters/does-not-exist/end")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
 }

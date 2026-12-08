@@ -1,74 +1,81 @@
 package com.themis.engine.infrastructure.security;
 
-import io.github.bucket4j.Bandwidth;
-import io.github.bucket4j.Bucket;
-import io.github.bucket4j.Refill;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.time.Duration;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 
 public class RateLimitFilter extends OncePerRequestFilter {
+
+    public static final String HEADER_RATE_LIMIT_REMAINING = "X-RateLimit-Remaining";
+
+    private final RateLimitBackend rateLimitBackend;
     private final boolean trustForwardedHeaders;
-    private final int maxClients;
-    private final Map<String, Bucket> cache;
+    private final int trustedProxyHops;
+    private final ObjectMapper objectMapper;
 
     public RateLimitFilter(boolean trustForwardedHeaders, int maxClients) {
-        if (maxClients < 1) {
-            throw new IllegalArgumentException("Rate-limit max clients must be at least 1");
+        this(new InMemoryRateLimitBackend(maxClients), trustForwardedHeaders, 1, new ObjectMapper().findAndRegisterModules());
+    }
+
+    public RateLimitFilter(
+        RateLimitBackend rateLimitBackend,
+        boolean trustForwardedHeaders,
+        int trustedProxyHops,
+        ObjectMapper objectMapper
+    ) {
+        if (rateLimitBackend == null) {
+            throw new IllegalArgumentException("RateLimitBackend cannot be null");
         }
+        if (trustedProxyHops < 1) {
+            throw new IllegalArgumentException("Trusted proxy hops must be at least 1");
+        }
+        if (objectMapper == null) {
+            throw new IllegalArgumentException("ObjectMapper cannot be null");
+        }
+        this.rateLimitBackend = rateLimitBackend;
         this.trustForwardedHeaders = trustForwardedHeaders;
-        this.maxClients = maxClients;
-        this.cache = Collections.synchronizedMap(new LinkedHashMap<>(128, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Bucket> eldest) {
-                return size() > RateLimitFilter.this.maxClients;
-            }
-        });
+        this.trustedProxyHops = trustedProxyHops;
+        this.objectMapper = objectMapper;
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith("/api/");
-    }
-
-    private Bucket createNewBucket() {
-        // Refill 100 tokens per minute (i.e. capacity 100)
-        return Bucket.builder()
-                .addLimit(Bandwidth.classic(100, Refill.intervally(100, Duration.ofMinutes(1))))
-                .build();
+        String path = normalizedPath(request);
+        return !path.startsWith("/api/");
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        
-        String ip = getClientIp(request);
-        Bucket bucket = getOrCreateBucket(ip);
 
-        if (bucket.tryConsume(1)) {
+        String ip = getClientIp(request);
+        RateLimitDecision decision = rateLimitBackend.tryConsume(ip);
+        response.setHeader(HEADER_RATE_LIMIT_REMAINING, String.valueOf(decision.remainingTokens()));
+
+        if (decision.allowed()) {
             filterChain.doFilter(request, response);
         } else {
-            writeErrorResponse(response, HttpStatus.TOO_MANY_REQUESTS, "Too Many Requests", "Rate limit exceeded. Maximum 100 requests per minute allowed.");
+            response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(decision.retryAfterSeconds()));
+            writeErrorResponse(
+                response,
+                HttpStatus.TOO_MANY_REQUESTS,
+                "Too Many Requests",
+                "Rate limit exceeded. Maximum 100 requests per minute allowed."
+            );
         }
     }
 
-    private Bucket getOrCreateBucket(String clientId) {
-        synchronized (cache) {
-            return cache.computeIfAbsent(clientId, ignored -> createNewBucket());
-        }
-    }
-
-    private String getClientIp(HttpServletRequest request) {
+    String getClientIp(HttpServletRequest request) {
         if (!trustForwardedHeaders) {
             return request.getRemoteAddr();
         }
@@ -77,13 +84,37 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (xfHeader == null || xfHeader.isBlank()) {
             return request.getRemoteAddr();
         }
-        return xfHeader.split(",")[0].trim();
+
+        List<String> hops = new ArrayList<>();
+        for (String part : xfHeader.split(",")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                hops.add(trimmed);
+            }
+        }
+        if (hops.isEmpty()) {
+            return request.getRemoteAddr();
+        }
+
+        // Select the client IP appended by the outermost trusted reverse proxy (counted from the right)
+        // so client-prepended X-Forwarded-For entries cannot spoof the rate-limit key.
+        int index = Math.max(0, hops.size() - trustedProxyHops);
+        return hops.get(index);
+    }
+
+    private static String normalizedPath(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+            return uri.substring(contextPath.length());
+        }
+        return uri;
     }
 
     private void writeErrorResponse(HttpServletResponse response, HttpStatus status, String error, String message) throws IOException {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        String json = String.format("{\"status\":%d,\"error\":\"%s\",\"message\":\"%s\"}", status.value(), error, message);
-        response.getWriter().write(json);
+        SecurityErrorBody body = SecurityErrorBody.of(status.value(), error, message);
+        objectMapper.writeValue(response.getWriter(), body);
     }
 }

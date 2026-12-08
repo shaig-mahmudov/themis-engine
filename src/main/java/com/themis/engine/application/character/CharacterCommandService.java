@@ -7,6 +7,7 @@ import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
 import com.themis.engine.domain.Condition;
 import com.themis.engine.domain.EquippableItem;
+import com.themis.engine.domain.ResourceAlreadyExistsException;
 import com.themis.engine.domain.SpellcastingFeature;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.Weapon;
@@ -47,6 +48,9 @@ public class CharacterCommandService {
         if (character == null) {
             throw new IllegalArgumentException("Character cannot be null");
         }
+        if (characterStore.existsById(character.getId())) {
+            throw new ResourceAlreadyExistsException("Character", character.getId());
+        }
         return characterStore.save(character);
     }
 
@@ -54,7 +58,7 @@ public class CharacterCommandService {
         if (item == null) {
             throw new IllegalArgumentException("Item cannot be null");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.equip(item);
             return characterStore.save(c);
         });
@@ -64,7 +68,7 @@ public class CharacterCommandService {
         if (itemId == null || itemId.isBlank()) {
             throw new IllegalArgumentException("Item ID cannot be null or blank");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.unequipItemById(itemId);
             return characterStore.save(c);
         });
@@ -74,7 +78,7 @@ public class CharacterCommandService {
         if (weapon == null) {
             throw new IllegalArgumentException("Weapon cannot be null");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.equipWeapon(weapon);
             return characterStore.save(c);
         });
@@ -84,7 +88,7 @@ public class CharacterCommandService {
         if (weaponId == null || weaponId.isBlank()) {
             throw new IllegalArgumentException("Weapon ID cannot be null or blank");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.unequipWeaponById(weaponId);
             return characterStore.save(c);
         });
@@ -94,7 +98,7 @@ public class CharacterCommandService {
         if (armor == null) {
             throw new IllegalArgumentException("Armor cannot be null");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.equipArmor(armor);
             return characterStore.save(c);
         });
@@ -104,7 +108,7 @@ public class CharacterCommandService {
         if (armorId == null || armorId.isBlank()) {
             throw new IllegalArgumentException("Armor ID cannot be null or blank");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.unequipArmorById(armorId);
             return characterStore.save(c);
         });
@@ -114,7 +118,7 @@ public class CharacterCommandService {
         if (conditionId == null || conditionId.isBlank()) {
             throw new IllegalArgumentException("conditionId cannot be null or blank");
         }
-        return characterStore.findById(characterId).map(c -> {
+        return characterStore.findFreshById(characterId).map(c -> {
             c.removeConditionById(conditionId);
             return characterStore.save(c);
         });
@@ -124,19 +128,15 @@ public class CharacterCommandService {
         if (condition == null) {
             throw new IllegalArgumentException("Condition cannot be null");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.applyCondition(condition);
             return characterStore.save(c);
         });
     }
 
     public Optional<Character> restCharacter(String id) {
-        return characterStore.findById(id).map(c -> {
-            c.getTurnState().reset();
-            if (c.getSpellcastingFeature() != null) {
-                c.getSpellcastingFeature().restAndRecover();
-            }
-            c.heal(c.getMaxHitPoints());
+        return characterStore.findFreshById(id).map(c -> {
+            c.rest();
             return characterStore.save(c);
         });
     }
@@ -145,7 +145,7 @@ public class CharacterCommandService {
         if (amount < 0) {
             throw new IllegalArgumentException("Damage amount cannot be negative");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.damage(amount);
             return characterStore.save(c);
         });
@@ -155,14 +155,14 @@ public class CharacterCommandService {
         if (amount < 0) {
             throw new IllegalArgumentException("Healing amount cannot be negative");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.heal(amount);
             return characterStore.save(c);
         });
     }
 
     public Optional<Character> startTurn(String id) {
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.startTurn();
             return characterStore.save(c);
         });
@@ -172,7 +172,7 @@ public class CharacterCommandService {
         if (actionType == null) {
             throw new IllegalArgumentException("Action type cannot be null");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.consumeAction(actionType);
             return characterStore.save(c);
         });
@@ -192,7 +192,7 @@ public class CharacterCommandService {
         if (maxSlots == null || maxSlots.size() != 10) {
             throw new IllegalArgumentException("Max slots must have exactly 10 elements");
         }
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             SpellcastingFeature spellcastingFeature = new SpellcastingFeature(casterLevel, castingAttribute);
             for (int i = 0; i <= 9; i++) {
                 spellcastingFeature.setMaxSlots(i, maxSlots.get(i));
@@ -204,7 +204,7 @@ public class CharacterCommandService {
     }
 
     public Optional<Character> consumeSpellSlot(String id, int spellLevel) {
-        return characterStore.findById(id).map(c -> {
+        return characterStore.findFreshById(id).map(c -> {
             c.consumeSpellSlot(spellLevel);
             return characterStore.save(c);
         });

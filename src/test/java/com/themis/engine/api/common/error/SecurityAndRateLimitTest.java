@@ -1,11 +1,14 @@
 package com.themis.engine.api.common.error;
 
 import com.themis.engine.IntegrationTest;
+import com.themis.engine.infrastructure.security.RateLimitFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -23,11 +26,30 @@ class SecurityAndRateLimitTest {
     }
 
     @Test
+    void testGetActuatorPrometheus_RequiresApiKey() throws Exception {
+        mockMvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.error").value("Missing API Key"))
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.details").isArray())
+                .andExpect(jsonPath("$.fieldErrors").isMap());
+
+        mockMvc.perform(get("/actuator/prometheus")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void testGetCharacters_WithoutApiKey_Fails401() throws Exception {
         mockMvc.perform(get("/api/characters/some-id"))
                 .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.error").value("Missing API Key"))
-                .andExpect(jsonPath("$.message").value("Required header 'X-API-KEY' is missing."));
+                .andExpect(jsonPath("$.message").value("Required header 'X-API-KEY' is missing."))
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.details").isArray())
+                .andExpect(jsonPath("$.fieldErrors").isMap());
     }
 
     @Test
@@ -35,28 +57,54 @@ class SecurityAndRateLimitTest {
         mockMvc.perform(get("/api/characters/some-id")
                 .header("X-API-KEY", "wrong-key"))
                 .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.error").value("Invalid API Key"))
-                .andExpect(jsonPath("$.message").value("The provided 'X-API-KEY' is invalid."));
+                .andExpect(jsonPath("$.message").value("The provided 'X-API-KEY' is invalid."))
+                .andExpect(jsonPath("$.timestamp").exists());
     }
 
     @Test
-    void testRateLimit_Exceeded_Returns429() throws Exception {
-        // Send 100 requests with valid API key (default-dev-key) to trigger rate limit.
-        // We'll use an IP that is unique to this test to avoid interfering with other tests.
+    void testRateLimit_Exceeded_Returns429WithStandardHeaders() throws Exception {
         String testIp = "192.168.1.100";
         for (int i = 0; i < 100; i++) {
             mockMvc.perform(get("/api/characters/some-id")
                     .header("X-API-KEY", "default-dev-key")
                     .header("X-Forwarded-For", testIp))
-                    .andExpect(status().isNotFound()); // NotFound since the character doesn't exist, but it's not rate limited yet
+                    .andExpect(status().isNotFound())
+                    .andExpect(header().exists(RateLimitFilter.HEADER_RATE_LIMIT_REMAINING));
         }
 
-        // 101st request from same IP should get 429
+        // 101st request from same IP should get 429 with Retry-After and canonical ErrorResponse shape
         mockMvc.perform(get("/api/characters/some-id")
                 .header("X-API-KEY", "default-dev-key")
                 .header("X-Forwarded-For", testIp))
                 .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(RateLimitFilter.HEADER_RATE_LIMIT_REMAINING, "0"))
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                .andExpect(jsonPath("$.status").value(429))
                 .andExpect(jsonPath("$.error").value("Too Many Requests"))
-                .andExpect(jsonPath("$.message").value("Rate limit exceeded. Maximum 100 requests per minute allowed."));
+                .andExpect(jsonPath("$.message").value("Rate limit exceeded. Maximum 100 requests per minute allowed."))
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.details").isArray())
+                .andExpect(jsonPath("$.fieldErrors").isMap());
+    }
+
+    @Test
+    void testRateLimit_ClientPrependedXForwardedForCannotBypassLimit() throws Exception {
+        // Real client IP appended by the trusted proxy is the rightmost entry (198.51.100.77).
+        // Rotating a spoofed leftmost entry must still hit the same bucket.
+        String proxyObservedClientIp = "198.51.100.77";
+        for (int i = 0; i < 100; i++) {
+            String spoofedLeft = "10.0." + (i / 255) + "." + (i % 255);
+            mockMvc.perform(get("/api/characters/some-id")
+                    .header("X-API-KEY", "default-dev-key")
+                    .header("X-Forwarded-For", spoofedLeft + ", " + proxyObservedClientIp))
+                    .andExpect(status().isNotFound());
+        }
+
+        mockMvc.perform(get("/api/characters/some-id")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "203.0.113.99, " + proxyObservedClientIp))
+                .andExpect(status().isTooManyRequests());
     }
 }

@@ -313,6 +313,38 @@ class PostgresCharacterRepositoryAdapterTest {
         assertEquals(12, emptyCollections.getArmorClass()); // 10 + 2 dex
     }
 
+    @Test
+    void testFindFreshByIdBypassesStaleCacheAndExistsByIdChecksDatabase() {
+        assertFalse(characterStore.existsById("fresh-char-1"));
+
+        Character initial = new Character(
+            "fresh-char-1", "Harsk", 2,
+            12, 16, 14, 10, 14, 8,
+            18, 2, 3, 3, 0
+        );
+        Character saved = characterStore.save(initial);
+        assertTrue(characterStore.existsById("fresh-char-1"));
+
+        // Inject a stale version of the character into the cache to simulate cross-node staleness
+        if (cacheManager != null) {
+            Cache cache = cacheManager.getCache("characters");
+            assertNotNull(cache);
+            Character stale = new Character(
+                "fresh-char-1", "Stale Cached Name", 2,
+                12, 16, 14, 10, 14, 8,
+                18, 2, 3, 3, 0
+            );
+            stale.restoreVersion(0L);
+            cache.put("fresh-char-1", stale);
+        }
+
+        // Regular cached read sees stale cache entry, while findFreshById reads authoritative DB row
+        assertEquals("Stale Cached Name", characterStore.findById("fresh-char-1").orElseThrow().getName());
+        Character fresh = characterStore.findFreshById("fresh-char-1").orElseThrow();
+        assertEquals("Harsk", fresh.getName());
+        assertEquals(saved.getVersion(), fresh.getVersion());
+    }
+
     private void evictAndClear(String characterId) {
         entityManager.flush();
         entityManager.clear();

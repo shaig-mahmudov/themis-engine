@@ -8,6 +8,7 @@ import com.themis.engine.domain.CombatantType;
 import com.themis.engine.domain.Encounter;
 import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.EncounterStatus;
+import com.themis.engine.domain.ResourceNotFoundException;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -45,7 +46,7 @@ class EncounterApplicationServiceTest {
     @Test
     void commandServiceFailsWithoutSavingWhenEncounterIsMissing() {
         EncounterStore encounterStore = mock(EncounterStore.class);
-        when(encounterStore.findById("missing")).thenReturn(Optional.empty());
+        when(encounterStore.findFreshById("missing")).thenReturn(Optional.empty());
         EncounterCommandService service = new EncounterCommandService(
             encounterStore,
             mock(CharacterStore.class),
@@ -53,7 +54,7 @@ class EncounterApplicationServiceTest {
         );
 
         assertThatThrownBy(() -> service.nextTurn("missing"))
-            .isInstanceOf(IllegalArgumentException.class)
+            .isInstanceOf(ResourceNotFoundException.class)
             .hasMessage("Encounter not found: missing");
 
         verify(encounterStore, never()).save(any(Encounter.class));
@@ -94,7 +95,7 @@ class EncounterApplicationServiceTest {
     @Test
     void addParticipantFailsWithoutSavingWhenEncounterIsMissing() {
         EncounterStore encounterStore = mock(EncounterStore.class);
-        when(encounterStore.findById("missing")).thenReturn(Optional.empty());
+        when(encounterStore.findFreshById("missing")).thenReturn(Optional.empty());
         EncounterCommandService service = new EncounterCommandService(
             encounterStore, mock(CharacterStore.class), mock(RandomGenerator.class)
         );
@@ -102,7 +103,7 @@ class EncounterApplicationServiceTest {
         assertThatThrownBy(() -> service.addParticipant(new AddParticipantCommand(
             "missing", "combatant", CombatantType.LAIR_ACTION, "Hazard", 0
         )))
-            .isInstanceOf(IllegalArgumentException.class)
+            .isInstanceOf(ResourceNotFoundException.class)
             .hasMessage("Encounter not found: missing");
 
         verify(encounterStore, never()).save(any(Encounter.class));
@@ -114,8 +115,8 @@ class EncounterApplicationServiceTest {
         CharacterStore characterStore = mock(CharacterStore.class);
         Encounter encounter = new Encounter("encounter-1", "Skirmish");
         Character character = new Character("character-1", "Valeros", 1, 10, 14, 10, 10, 10, 10, 10, 0, 0, 0, 0);
-        when(encounterStore.findById("encounter-1")).thenReturn(Optional.of(encounter));
-        when(characterStore.findById("character-1")).thenReturn(Optional.of(character));
+        when(encounterStore.findFreshById("encounter-1")).thenReturn(Optional.of(encounter));
+        when(characterStore.findFreshById("character-1")).thenReturn(Optional.of(character));
         when(encounterStore.save(encounter)).thenReturn(encounter);
 
         Encounter result = new EncounterCommandService(encounterStore, characterStore, mock(RandomGenerator.class))
@@ -134,7 +135,7 @@ class EncounterApplicationServiceTest {
     void addParticipantCreatesManualCombatant() {
         EncounterStore encounterStore = mock(EncounterStore.class);
         Encounter encounter = new Encounter("encounter-1", "Skirmish");
-        when(encounterStore.findById("encounter-1")).thenReturn(Optional.of(encounter));
+        when(encounterStore.findFreshById("encounter-1")).thenReturn(Optional.of(encounter));
         when(encounterStore.save(encounter)).thenReturn(encounter);
 
         Encounter result = new EncounterCommandService(encounterStore, mock(CharacterStore.class), mock(RandomGenerator.class))
@@ -158,7 +159,7 @@ class EncounterApplicationServiceTest {
         Map<String, Integer> rolls = new HashMap<>(Map.of("lair-1", 15));
         StartEncounterCommand command = new StartEncounterCommand("encounter-1", rolls);
         rolls.put("lair-1", 1);
-        when(encounterStore.findById("encounter-1")).thenReturn(Optional.of(encounter));
+        when(encounterStore.findFreshById("encounter-1")).thenReturn(Optional.of(encounter));
         when(encounterStore.save(encounter)).thenReturn(encounter);
 
         Encounter result = new EncounterCommandService(encounterStore, mock(CharacterStore.class), mock(RandomGenerator.class))

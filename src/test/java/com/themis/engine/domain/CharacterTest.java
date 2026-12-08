@@ -431,4 +431,62 @@ class CharacterTest {
         assertThrows(IllegalStateException.class, () -> fighter.consumeAction(ActionType.STANDARD));
         assertThrows(IllegalStateException.class, () -> fighter.consumeSpellSlot(1));
     }
+
+    @Test
+    void testDamageDoesNotOverflowOnLargeAmount() {
+        // Max HP = 12, CON = 14 -> max damage = 26
+        fighter.damage(5);
+        fighter.damage(Integer.MAX_VALUE);
+
+        assertEquals(26, fighter.getCurrentDamage());
+        assertEquals(-14, fighter.getCurrentHitPoints());
+        assertTrue(fighter.isDead());
+    }
+
+    @Test
+    void testDamageHandlesHeavilyDebuffedConstitutionWithoutThrowing() {
+        // CON starts at 14; apply -20 penalty -> CON score -6, maxHP floored at level (1), maxHP + CON = -5
+        Condition conDrain = new Condition(
+            "con-drain",
+            "Severe Con Drain",
+            Map.of(StatType.CONSTITUTION, List.of(new Modifier(-20, ModifierType.UNTYPED, new ModifierSource("con-drain", "Drain", SourceType.CONDITION))))
+        );
+        fighter.applyCondition(conDrain);
+
+        assertDoesNotThrow(() -> fighter.damage(5));
+        assertEquals(0, fighter.getCurrentDamage());
+    }
+
+    @Test
+    void testRestFromNegativeHitPointsFullyHealsAndResetsResources() {
+        SpellcastingFeature sf = new SpellcastingFeature(1, StatType.CHARISMA);
+        sf.setMaxSlots(1, 2);
+        sf.restAndRecover();
+        fighter.setSpellcastingFeature(sf);
+
+        fighter.consumeAction(ActionType.STANDARD);
+        fighter.consumeSpellSlot(1);
+        // Max HP = 12; take 15 damage -> current HP = -3 (unconscious, not dead)
+        fighter.damage(15);
+        assertFalse(fighter.isConscious());
+        assertFalse(fighter.isDead());
+
+        fighter.rest();
+
+        assertEquals(0, fighter.getCurrentDamage());
+        assertEquals(12, fighter.getCurrentHitPoints());
+        assertTrue(fighter.isConscious());
+        assertFalse(fighter.getTurnState().isStandardUsed());
+        assertEquals(2, fighter.getSpellcastingFeature().getRemainingSlots(1));
+    }
+
+    @Test
+    void testRestRejectsDeadCharacter() {
+        // Max HP = 12, CON = 14 -> 26 damage kills character
+        fighter.damage(26);
+        assertTrue(fighter.isDead());
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> fighter.rest());
+        assertEquals("Cannot rest while dead", ex.getMessage());
+    }
 }

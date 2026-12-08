@@ -325,7 +325,9 @@ public class Character implements java.io.Serializable {
         if (amount < 0) {
             throw new IllegalArgumentException("Damage amount cannot be negative");
         }
-        currentDamage = Math.clamp(currentDamage + amount, 0, getMaxHitPoints() + getAttributeScore(StatType.CONSTITUTION));
+        long maxDamage = Math.max(0L, (long) getMaxHitPoints() + getAttributeScore(StatType.CONSTITUTION));
+        long nextDamage = (long) currentDamage + amount;
+        currentDamage = (int) Math.clamp(nextDamage, 0L, maxDamage);
     }
 
     public void heal(int amount) {
@@ -333,6 +335,22 @@ public class Character implements java.io.Serializable {
             throw new IllegalArgumentException("Healing amount cannot be negative");
         }
         currentDamage = Math.max(0, currentDamage - amount);
+    }
+
+    /**
+     * Rests the character, resetting turn actions, recovering spell slots,
+     * and clearing all accumulated damage (including from negative hit points).
+     * Dead characters cannot rest back to life.
+     */
+    public void rest() {
+        if (isDead()) {
+            throw new IllegalStateException("Cannot rest while dead");
+        }
+        turnState.reset();
+        if (spellcastingFeature != null) {
+            spellcastingFeature.restAndRecover();
+        }
+        currentDamage = 0;
     }
 
     public boolean isConscious() {

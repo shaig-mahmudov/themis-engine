@@ -6,6 +6,7 @@ import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.AttackResult;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
+import com.themis.engine.domain.ResourceNotFoundException;
 import com.themis.engine.domain.RuleEngine;
 import com.themis.engine.domain.Weapon;
 import com.themis.engine.domain.WeaponType;
@@ -27,7 +28,7 @@ class CombatCommandServiceTest {
     @Test
     void failsWithoutSavingWhenAttackerIsMissing() {
         CharacterStore characterStore = mock(CharacterStore.class);
-        when(characterStore.findById("missing-attacker")).thenReturn(Optional.empty());
+        when(characterStore.findFreshById("missing-attacker")).thenReturn(Optional.empty());
         CombatCommandService service = new CombatCommandService(
             characterStore,
             mock(RuleEngine.class),
@@ -37,7 +38,7 @@ class CombatCommandServiceTest {
         assertThatThrownBy(() -> service.resolveAttack(new ResolveAttackCommand(
             "missing-attacker", "target", "weapon", 10
         )))
-            .isInstanceOf(IllegalArgumentException.class)
+            .isInstanceOf(ResourceNotFoundException.class)
             .hasMessage("Attacker character not found: missing-attacker");
 
         verify(characterStore, never()).save(any());
@@ -64,8 +65,8 @@ class CombatCommandServiceTest {
         Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, java.util.Map.of(), DiceRoll.parse("1d8"), 19, 2);
         attacker.equipWeapon(weapon);
         AttackResult expected = new AttackResult(true, false, 17, 0, 5, "Hit");
-        when(characterStore.findById("attacker")).thenReturn(Optional.of(attacker));
-        when(characterStore.findById("target")).thenReturn(Optional.of(target));
+        when(characterStore.findFreshById("attacker")).thenReturn(Optional.of(attacker));
+        when(characterStore.findFreshById("target")).thenReturn(Optional.of(target));
         when(ruleEngine.resolveAttack(attacker, weapon, target, 14, random)).thenReturn(expected);
 
         AttackResult result = new CombatCommandService(characterStore, ruleEngine, random)
@@ -88,8 +89,8 @@ class CombatCommandServiceTest {
         Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, java.util.Map.of(), DiceRoll.parse("1d8"), 19, 2);
         attacker.equipWeapon(weapon);
         attacker.consumeAction(ActionType.STANDARD);
-        when(characterStore.findById("attacker")).thenReturn(Optional.of(attacker));
-        when(characterStore.findById("target")).thenReturn(Optional.of(target));
+        when(characterStore.findFreshById("attacker")).thenReturn(Optional.of(attacker));
+        when(characterStore.findFreshById("target")).thenReturn(Optional.of(target));
 
         CombatCommandService service = new CombatCommandService(characterStore, ruleEngine, random);
 
@@ -114,8 +115,8 @@ class CombatCommandServiceTest {
         attacker.equipWeapon(weapon);
         attacker.consumeAction(ActionType.MOVE);
         attacker.consumeAction(ActionType.MOVE); // downgrades standard action
-        when(characterStore.findById("attacker")).thenReturn(Optional.of(attacker));
-        when(characterStore.findById("target")).thenReturn(Optional.of(target));
+        when(characterStore.findFreshById("attacker")).thenReturn(Optional.of(attacker));
+        when(characterStore.findFreshById("target")).thenReturn(Optional.of(target));
 
         CombatCommandService service = new CombatCommandService(characterStore, ruleEngine, random);
 
@@ -134,8 +135,8 @@ class CombatCommandServiceTest {
         Character target = character("target", "Target");
         Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, java.util.Map.of(), DiceRoll.parse("1d8"), 19, 2);
         attacker.equipWeapon(weapon);
-        when(characterStore.findById("attacker")).thenReturn(Optional.of(attacker));
-        when(characterStore.findById("target")).thenReturn(Optional.of(target));
+        when(characterStore.findFreshById("attacker")).thenReturn(Optional.of(attacker));
+        when(characterStore.findFreshById("target")).thenReturn(Optional.of(target));
         when(ruleEngine.resolveAttack(attacker, weapon, target, 12, random)).thenThrow(new IllegalStateException("Simulated failure"));
 
         CombatCommandService service = new CombatCommandService(characterStore, ruleEngine, random);

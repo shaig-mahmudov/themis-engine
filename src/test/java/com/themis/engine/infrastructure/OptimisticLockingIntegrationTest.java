@@ -1,15 +1,17 @@
 package com.themis.engine.infrastructure;
 
+import com.themis.engine.IntegrationTest;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.OptimisticLockException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-@SpringBootTest
+@IntegrationTest
+@IntegrationTest.ResetDatabase
 class OptimisticLockingIntegrationTest {
 
     @Autowired
@@ -40,6 +42,21 @@ class OptimisticLockingIntegrationTest {
             rollbackIfActive(staleManager);
             firstManager.close();
             staleManager.close();
+        }
+    }
+
+    @Test
+    void databaseIsResetCleanlyBetweenIntegrationTests() {
+        // Reuses the same character ID to verify Flyway clean/migrate isolated the previous test's committed write.
+        persistCharacter("optimistic-character");
+
+        EntityManager manager = entityManagerFactory.createEntityManager();
+        try {
+            CharacterEntity entity = manager.find(CharacterEntity.class, "optimistic-character");
+            assertEquals("Initial writer", entity.getName());
+            assertEquals(0L, entity.getVersion());
+        } finally {
+            manager.close();
         }
     }
 

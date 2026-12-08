@@ -1,11 +1,11 @@
 package com.themis.engine.infrastructure;
 
+import com.themis.engine.IntegrationTest;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.*;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,7 +16,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+@IntegrationTest
 @Transactional
 class PostgresCharacterRepositoryAdapterTest {
 

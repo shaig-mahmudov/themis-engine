@@ -1,5 +1,6 @@
 package com.themis.engine.api.combat;
 
+import com.themis.engine.IntegrationTest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.themis.engine.api.combat.request.ResolveAttackRequest;
 import com.themis.engine.domain.Character;
@@ -15,8 +16,6 @@ import com.themis.engine.domain.Weapon;
 import com.themis.engine.domain.WeaponType;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,8 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
-@AutoConfigureMockMvc
+@IntegrationTest
 @Transactional
 class CombatControllerTest {
 

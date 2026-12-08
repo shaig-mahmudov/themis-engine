@@ -128,7 +128,9 @@ class CombatControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(attackReq)))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("Cannot attack: standard action already consumed in current turn"));
+                .andExpect(jsonPath("$.error").value("Action Not Available"))
+                .andExpect(jsonPath("$.message").value("Cannot attack: standard action already consumed in current turn"))
+                .andExpect(jsonPath("$.details[0]").value("actionType=STANDARD"));
 
         // Reset turn state via start-turn endpoint
         mockMvc.perform(post("/api/characters/attacker-id-2/start-turn")

@@ -1,6 +1,8 @@
 package com.themis.engine.application.combat;
 
 import com.themis.engine.application.combat.command.ResolveAttackCommand;
+import com.themis.engine.domain.ActionNotAvailableException;
+import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.AttackResult;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
@@ -70,9 +72,79 @@ class CombatCommandServiceTest {
             .resolveAttack(new ResolveAttackCommand("attacker", "target", "weapon", 14));
 
         org.assertj.core.api.Assertions.assertThat(result).isSameAs(expected);
+        org.assertj.core.api.Assertions.assertThat(attacker.getTurnState().isStandardUsed()).isTrue();
         verify(ruleEngine).resolveAttack(attacker, weapon, target, 14, random);
         verify(characterStore).save(attacker);
         verify(characterStore).save(target);
+    }
+
+    @Test
+    void rejectsSecondPrimaryAttackInSameTurnWithActionNotAvailableException() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        RuleEngine ruleEngine = mock(RuleEngine.class);
+        RandomGenerator random = mock(RandomGenerator.class);
+        Character attacker = character("attacker", "Attacker");
+        Character target = character("target", "Target");
+        Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, java.util.Map.of(), DiceRoll.parse("1d8"), 19, 2);
+        attacker.equipWeapon(weapon);
+        attacker.consumeAction(ActionType.STANDARD);
+        when(characterStore.findById("attacker")).thenReturn(Optional.of(attacker));
+        when(characterStore.findById("target")).thenReturn(Optional.of(target));
+
+        CombatCommandService service = new CombatCommandService(characterStore, ruleEngine, random);
+
+        assertThatThrownBy(() -> service.resolveAttack(new ResolveAttackCommand("attacker", "target", "weapon", 14)))
+            .isInstanceOf(ActionNotAvailableException.class)
+            .hasMessage("Cannot attack: standard action already consumed in current turn")
+            .extracting(ex -> ((ActionNotAvailableException) ex).getActionType())
+            .isEqualTo(ActionType.STANDARD);
+
+        verify(ruleEngine, never()).resolveAttack(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any());
+        verify(characterStore, never()).save(any());
+    }
+
+    @Test
+    void rejectsAttackWhenFullRoundOrDoubleMoveAlreadyConsumedStandardAction() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        RuleEngine ruleEngine = mock(RuleEngine.class);
+        RandomGenerator random = mock(RandomGenerator.class);
+        Character attacker = character("attacker", "Attacker");
+        Character target = character("target", "Target");
+        Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, java.util.Map.of(), DiceRoll.parse("1d8"), 19, 2);
+        attacker.equipWeapon(weapon);
+        attacker.consumeAction(ActionType.MOVE);
+        attacker.consumeAction(ActionType.MOVE); // downgrades standard action
+        when(characterStore.findById("attacker")).thenReturn(Optional.of(attacker));
+        when(characterStore.findById("target")).thenReturn(Optional.of(target));
+
+        CombatCommandService service = new CombatCommandService(characterStore, ruleEngine, random);
+
+        assertThatThrownBy(() -> service.resolveAttack(new ResolveAttackCommand("attacker", "target", "weapon", 15)))
+            .isInstanceOf(ActionNotAvailableException.class);
+
+        verify(characterStore, never()).save(any());
+    }
+
+    @Test
+    void doesNotConsumeActionWhenRuleEngineThrows() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        RuleEngine ruleEngine = mock(RuleEngine.class);
+        RandomGenerator random = mock(RandomGenerator.class);
+        Character attacker = character("attacker", "Attacker");
+        Character target = character("target", "Target");
+        Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, java.util.Map.of(), DiceRoll.parse("1d8"), 19, 2);
+        attacker.equipWeapon(weapon);
+        when(characterStore.findById("attacker")).thenReturn(Optional.of(attacker));
+        when(characterStore.findById("target")).thenReturn(Optional.of(target));
+        when(ruleEngine.resolveAttack(attacker, weapon, target, 12, random)).thenThrow(new IllegalStateException("Simulated failure"));
+
+        CombatCommandService service = new CombatCommandService(characterStore, ruleEngine, random);
+
+        assertThatThrownBy(() -> service.resolveAttack(new ResolveAttackCommand("attacker", "target", "weapon", 12)))
+            .isInstanceOf(IllegalStateException.class);
+
+        org.assertj.core.api.Assertions.assertThat(attacker.getTurnState().isStandardUsed()).isFalse();
+        verify(characterStore, never()).save(any());
     }
 
     private Character character(String id, String name) {

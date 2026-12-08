@@ -1,6 +1,7 @@
 package com.themis.engine.application.combat;
 
 import com.themis.engine.application.combat.command.ResolveAttackCommand;
+import com.themis.engine.domain.ActionNotAvailableException;
 import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.AttackResult;
 import com.themis.engine.domain.Character;
@@ -122,11 +123,16 @@ public class CombatCommandService {
         if (weaponId == null || weaponId.isBlank()) {
             throw new IllegalArgumentException("Weapon ID cannot be null or blank");
         }
+        if (d20Roll != null && (d20Roll < 1 || d20Roll > 20)) {
+            throw new IllegalArgumentException("d20 roll must be between 1 and 20");
+        }
 
         Character attacker = characterStore.findById(attackerId)
             .orElseThrow(() -> new IllegalArgumentException("Attacker character not found: " + attackerId));
-        Character target = characterStore.findById(targetId)
-            .orElseThrow(() -> new IllegalArgumentException("Target character not found: " + targetId));
+        Character target = attackerId.equals(targetId)
+            ? attacker
+            : characterStore.findById(targetId)
+                .orElseThrow(() -> new IllegalArgumentException("Target character not found: " + targetId));
 
         Weapon weapon = attacker.getEquippedWeapons().stream()
             .filter(w -> w.id().equals(weaponId))
@@ -137,15 +143,20 @@ public class CombatCommandService {
             throw new IllegalStateException("Cannot attack: attacker is unconscious or dead");
         }
         if (!attacker.getTurnState().canConsume(ActionType.STANDARD)) {
-            throw new IllegalStateException("Cannot attack: standard action already consumed in current turn");
+            throw new ActionNotAvailableException(
+                ActionType.STANDARD,
+                "Cannot attack: standard action already consumed in current turn"
+            );
         }
-        attacker.consumeAction(ActionType.STANDARD);
 
         int roll = d20Roll != null ? d20Roll : activeRandom.nextInt(1, 21);
         AttackResult result = ruleEngine.resolveAttack(attacker, weapon, target, roll, activeRandom);
+        attacker.getTurnState().consume(ActionType.STANDARD);
 
         characterStore.save(attacker);
-        characterStore.save(target);
+        if (target != attacker) {
+            characterStore.save(target);
+        }
         return result;
     }
 }

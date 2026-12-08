@@ -38,6 +38,9 @@ public class SecurityConfiguration {
     @Value("${themis.rate-limit.store:memory}")
     private String rateLimitStore;
 
+    @Value("${themis.openapi.enabled:true}")
+    private boolean openApiEnabled;
+
     @Bean
     public RateLimitBackend rateLimitBackend(ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
         InMemoryRateLimitBackend localFallback = new InMemoryRateLimitBackend(maxRateLimitClients);
@@ -78,12 +81,15 @@ public class SecurityConfiguration {
                 return config;
             }))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                .requestMatchers("/error").permitAll()
-                .anyRequest().authenticated()
-            )
-            .addFilterBefore(new ApiKeyAuthFilter(apiKey, objectMapper), UsernamePasswordAuthenticationFilter.class)
+            .authorizeHttpRequests(auth -> {
+                auth.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
+                auth.requestMatchers("/error").permitAll();
+                if (openApiEnabled) {
+                    auth.requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**").permitAll();
+                }
+                auth.anyRequest().authenticated();
+            })
+            .addFilterBefore(new ApiKeyAuthFilter(apiKey, objectMapper, openApiEnabled), UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(
                 new RateLimitFilter(rateLimitBackend, trustForwardedHeaders, trustedProxyHops, objectMapper),
                 ApiKeyAuthFilter.class

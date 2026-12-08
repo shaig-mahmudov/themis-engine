@@ -1,5 +1,9 @@
 package com.themis.engine.api.character.request;
 
+import com.themis.engine.api.common.dto.ModifierDto;
+import com.themis.engine.domain.StatType;
+import com.themis.engine.domain.WeaponType;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -7,9 +11,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import java.util.List;
 import java.util.Map;
-import com.themis.engine.domain.Modifier;
-import com.themis.engine.domain.StatType;
-import com.themis.engine.domain.WeaponType;
 
 /**
  * Request DTO for equipping weapons to a character.
@@ -26,7 +27,7 @@ public record EquipWeaponRequest(
 
     Map<
         @NotNull(message = "Modifier stat type cannot be null") StatType,
-        @NotNull(message = "Modifier list cannot be null") List<@NotNull(message = "Modifier entry cannot be null") Modifier>
+        @NotNull(message = "Modifier list cannot be null") List<@NotNull(message = "Modifier entry cannot be null") @Valid ModifierDto>
     > modifiers,
 
     @NotBlank(message = "Damage roll cannot be blank")

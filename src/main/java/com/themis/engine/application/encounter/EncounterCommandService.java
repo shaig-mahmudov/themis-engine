@@ -8,6 +8,7 @@ import com.themis.engine.domain.CombatantType;
 import com.themis.engine.domain.Encounter;
 import com.themis.engine.domain.EncounterParticipant;
 import com.themis.engine.domain.EncounterStore;
+import com.themis.engine.domain.PreconditionFailedException;
 import com.themis.engine.domain.ResourceNotFoundException;
 import com.themis.engine.domain.StatType;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -104,6 +105,10 @@ public class EncounterCommandService {
     }
 
     public Encounter addParticipant(AddParticipantCommand command) {
+        return addParticipant(command, null);
+    }
+
+    public Encounter addParticipant(AddParticipantCommand command, Long expectedVersion) {
         Objects.requireNonNull(command, "Add participant command cannot be null");
 
         String encounterId = command.encounterId();
@@ -126,6 +131,7 @@ public class EncounterCommandService {
         try {
             Encounter encounter = encounterStore.findFreshById(encounterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
+            verifyExpectedVersion(encounter.getVersion(), expectedVersion);
 
             int dexterityModifier = 0;
             String name = manualName;
@@ -166,6 +172,10 @@ public class EncounterCommandService {
     }
 
     public Encounter startEncounter(StartEncounterCommand command) {
+        return startEncounter(command, null);
+    }
+
+    public Encounter startEncounter(StartEncounterCommand command, Long expectedVersion) {
         Objects.requireNonNull(command, "Start encounter command cannot be null");
 
         String encounterId = command.encounterId();
@@ -181,6 +191,7 @@ public class EncounterCommandService {
         try {
             Encounter encounter = encounterStore.findFreshById(encounterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
+            verifyExpectedVersion(encounter.getVersion(), expectedVersion);
 
             Function<String, Integer> dexModLookup = combatantId -> {
                 Character character = characterStore.findFreshById(combatantId)
@@ -202,6 +213,10 @@ public class EncounterCommandService {
     }
 
     public Encounter nextTurn(String encounterId) {
+        return nextTurn(encounterId, null);
+    }
+
+    public Encounter nextTurn(String encounterId, Long expectedVersion) {
         Timer.Sample sample = Timer.start(meterRegistry);
         String outcome = "error";
         String prevEncounterId = MDC.get("encounterId");
@@ -212,6 +227,7 @@ public class EncounterCommandService {
         try {
             Encounter encounter = encounterStore.findFreshById(encounterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
+            verifyExpectedVersion(encounter.getVersion(), expectedVersion);
 
             encounter.nextTurn();
             triggerStartTurnIfCharacter(encounter);
@@ -232,6 +248,10 @@ public class EncounterCommandService {
     }
 
     public Encounter endEncounter(String encounterId) {
+        return endEncounter(encounterId, null);
+    }
+
+    public Encounter endEncounter(String encounterId, Long expectedVersion) {
         Timer.Sample sample = Timer.start(meterRegistry);
         String outcome = "error";
         String prevEncounterId = MDC.get("encounterId");
@@ -242,6 +262,7 @@ public class EncounterCommandService {
         try {
             Encounter encounter = encounterStore.findFreshById(encounterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
+            verifyExpectedVersion(encounter.getVersion(), expectedVersion);
 
             encounter.end();
             Encounter saved = encounterStore.save(encounter);
@@ -252,6 +273,28 @@ public class EncounterCommandService {
         } finally {
             sample.stop(meterRegistry.timer(METRIC_ENCOUNTER_TIME, "operation", "end", "outcome", outcome));
             restoreMdc("encounterId", prevEncounterId);
+        }
+    }
+
+    public boolean deleteEncounter(String encounterId) {
+        return deleteEncounter(encounterId, null);
+    }
+
+    public boolean deleteEncounter(String encounterId, Long expectedVersion) {
+        if (encounterId == null || encounterId.isBlank()) {
+            throw new IllegalArgumentException("Encounter ID cannot be null or blank");
+        }
+        Optional<Encounter> existing = encounterStore.findFreshById(encounterId);
+        if (existing.isEmpty()) {
+            return false;
+        }
+        verifyExpectedVersion(existing.get().getVersion(), expectedVersion);
+        return encounterStore.deleteById(encounterId);
+    }
+
+    private static void verifyExpectedVersion(Long currentVersion, Long expectedVersion) {
+        if (expectedVersion != null && !Objects.equals(expectedVersion, currentVersion)) {
+            throw new PreconditionFailedException(expectedVersion, currentVersion);
         }
     }
 

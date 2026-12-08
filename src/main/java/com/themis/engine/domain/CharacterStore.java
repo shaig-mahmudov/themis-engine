@@ -27,4 +27,11 @@ public interface CharacterStore {
      * backing store.
      */
     boolean existsById(String id);
+
+    /**
+     * Deletes a character by their unique ID if present.
+     *
+     * @return true if the character existed and was deleted, false otherwise
+     */
+    boolean deleteById(String id);
 }

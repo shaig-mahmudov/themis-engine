@@ -9,14 +9,17 @@ import com.themis.engine.api.encounter.request.StartEncounterRequest;
 import com.themis.engine.domain.CombatantType;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -182,5 +185,41 @@ class EncounterControllerTest {
                 .header("X-API-KEY", "default-dev-key"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status").value(404));
+    }
+
+    @Test
+    void testEncounterEtagIfMatchAndDelete() throws Exception {
+        CreateEncounterRequest createReq = new CreateEncounterRequest("ETag Encounter");
+        String encounterJson = mockMvc.perform(post("/api/encounters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createReq)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"0\""))
+                .andReturn().getResponse().getContentAsString();
+        String encounterId = objectMapper.readTree(encounterJson).get("id").asText();
+
+        // Stale If-Match rejected with 412
+        mockMvc.perform(post("/api/encounters/" + encounterId + "/end")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"5\""))
+                .andExpect(status().isPreconditionFailed());
+
+        // Matching If-Match succeeds and bumps ETag to "1"
+        mockMvc.perform(post("/api/encounters/" + encounterId + "/end")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"0\""))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"1\""));
+
+        // Delete with matching ETag returns 204 and subsequent GET returns 404
+        mockMvc.perform(delete("/api/encounters/" + encounterId)
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"1\""))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/encounters/" + encounterId)
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isNotFound());
     }
 }

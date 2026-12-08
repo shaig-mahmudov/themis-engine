@@ -1,12 +1,13 @@
 package com.themis.engine.api.character.request;
 
+import com.themis.engine.api.common.dto.ModifierDto;
+import com.themis.engine.domain.StatType;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.util.List;
 import java.util.Map;
-import com.themis.engine.domain.StatType;
-import com.themis.engine.domain.Modifier;
 
 /**
  * Request DTO for applying conditions to a character.
@@ -20,7 +21,7 @@ public record ApplyConditionRequest(
 
     Map<
         @NotNull(message = "Modifier stat type cannot be null") StatType,
-        @NotNull(message = "Modifier list cannot be null") List<@NotNull(message = "Modifier entry cannot be null") Modifier>
+        @NotNull(message = "Modifier list cannot be null") List<@NotNull(message = "Modifier entry cannot be null") @Valid ModifierDto>
     > modifiers,
 
     @Min(value = 1, message = "Duration rounds must be at least 1")

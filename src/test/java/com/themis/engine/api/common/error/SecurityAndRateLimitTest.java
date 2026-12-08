@@ -107,4 +107,16 @@ class SecurityAndRateLimitTest {
                 .header("X-Forwarded-For", "203.0.113.99, " + proxyObservedClientIp))
                 .andExpect(status().isTooManyRequests());
     }
+
+    @Test
+    void testOpenApiSpecExposesDocumentedEndpointsAndApiKeyScheme() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.openapi").exists())
+                .andExpect(jsonPath("$.info.title").value("Themis Engine API"))
+                .andExpect(jsonPath("$.components.securitySchemes.ApiKeyAuth.name").value("X-API-KEY"))
+                .andExpect(jsonPath("$.paths['/api/characters']").exists())
+                .andExpect(jsonPath("$.paths['/api/combat/attack']").exists())
+                .andExpect(jsonPath("$.paths['/api/encounters']").exists());
+    }
 }

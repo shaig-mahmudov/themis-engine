@@ -1,5 +1,6 @@
 package com.themis.engine.api.character.response;
 
+import com.themis.engine.api.common.dto.ModifierDto;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.WeaponType;
 import java.util.List;
@@ -32,12 +33,12 @@ public record CharacterResponse(
     boolean isDead
 ) {
     public record AttributeDto(int score, int modifier) {}
-    public record EquippedItemDto(String id, String name, Map<StatType, List<com.themis.engine.domain.Modifier>> modifiers) {}
+    public record EquippedItemDto(String id, String name, Map<StatType, List<ModifierDto>> modifiers) {}
     public record EquippedWeaponDto(
         String id,
         String name,
         WeaponType type,
-        Map<StatType, List<com.themis.engine.domain.Modifier>> modifiers,
+        Map<StatType, List<ModifierDto>> modifiers,
         String damageRoll,
         int criticalThreatMin,
         int criticalMultiplier
@@ -45,13 +46,13 @@ public record CharacterResponse(
     public record EquippedArmorDto(
         String id,
         String name,
-        Map<StatType, List<com.themis.engine.domain.Modifier>> modifiers,
+        Map<StatType, List<ModifierDto>> modifiers,
         Integer maxDexterityBonus
     ) {}
     public record ActiveConditionDto(
         String id,
         String name,
-        Map<StatType, List<com.themis.engine.domain.Modifier>> modifiers,
+        Map<StatType, List<ModifierDto>> modifiers,
         Integer durationRounds,
         String stackingGroup
     ) {}

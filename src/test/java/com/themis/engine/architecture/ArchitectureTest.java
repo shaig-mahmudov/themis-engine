@@ -1,5 +1,6 @@
 package com.themis.engine.architecture;
 
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
@@ -289,6 +290,20 @@ class ArchitectureTest {
                     .resideInAPackage(API_PACKAGE)
                     .andShould()
                     .beAnnotatedWith(Component.class);
+
+    @ArchTest
+    static final ArchRule api_contracts_must_not_expose_non_enum_domain_types =
+            noClasses()
+                    .that()
+                    .resideInAnyPackage("..api..request..", "..api..response..")
+                    .should()
+                    .dependOnClassesThat(
+                            JavaClass.Predicates.resideInAPackage(DOMAIN_PACKAGE)
+                                    .and(DescribedPredicate.not(JavaClass.Predicates.ENUMS))
+                    )
+                    .because(
+                            "API request and response contracts should use validated DTOs rather than leaking domain aggregates, entities, or value records"
+                    );
 
     /*
      * ============================================================

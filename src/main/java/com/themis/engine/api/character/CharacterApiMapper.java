@@ -6,16 +6,21 @@ import com.themis.engine.api.character.request.EquipArmorRequest;
 import com.themis.engine.api.character.request.EquipItemRequest;
 import com.themis.engine.api.character.request.EquipWeaponRequest;
 import com.themis.engine.api.character.response.CharacterResponse;
+import com.themis.engine.api.common.dto.ModifierDto;
+import com.themis.engine.api.common.dto.ModifierSourceDto;
 import com.themis.engine.domain.Armor;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.Condition;
 import com.themis.engine.domain.DiceRoll;
 import com.themis.engine.domain.EquippableItem;
+import com.themis.engine.domain.Modifier;
+import com.themis.engine.domain.ModifierSource;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.Weapon;
 
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,7 +56,7 @@ public class CharacterApiMapper {
         return new EquippableItem(
             request.id(),
             request.name(),
-            request.modifiers()
+            toDomainModifiers(request.modifiers())
         );
     }
 
@@ -61,7 +66,7 @@ public class CharacterApiMapper {
             request.id(),
             request.name(),
             request.type(),
-            request.modifiers(),
+            toDomainModifiers(request.modifiers()),
             DiceRoll.parse(request.damageRoll()),
             request.criticalThreatMin(),
             request.criticalMultiplier()
@@ -73,7 +78,7 @@ public class CharacterApiMapper {
         return new Armor(
             request.id(),
             request.name(),
-            request.modifiers(),
+            toDomainModifiers(request.modifiers()),
             request.maxDexterityBonus()
         );
     }
@@ -83,10 +88,63 @@ public class CharacterApiMapper {
         return new Condition(
             request.id(),
             request.name(),
-            request.modifiers(),
+            toDomainModifiers(request.modifiers()),
             request.durationRounds(),
             request.stackingGroup()
         );
+    }
+
+    private Map<StatType, List<Modifier>> toDomainModifiers(Map<StatType, List<ModifierDto>> dtoMap) {
+        if (dtoMap == null || dtoMap.isEmpty()) {
+            return Map.of();
+        }
+        Map<StatType, List<Modifier>> result = new LinkedHashMap<>();
+        for (Map.Entry<StatType, List<ModifierDto>> entry : dtoMap.entrySet()) {
+            if (entry.getKey() == null) {
+                throw new IllegalArgumentException("Modifier stat type cannot be null");
+            }
+            if (entry.getValue() == null) {
+                throw new IllegalArgumentException("Modifier list cannot be null");
+            }
+            List<Modifier> converted = entry.getValue().stream()
+                .map(this::toDomainModifier)
+                .toList();
+            result.put(entry.getKey(), converted);
+        }
+        return result;
+    }
+
+    private Modifier toDomainModifier(ModifierDto dto) {
+        if (dto == null) {
+            throw new IllegalArgumentException("Modifier entry cannot be null");
+        }
+        if (dto.source() == null) {
+            throw new IllegalArgumentException("Modifier source cannot be null");
+        }
+        ModifierSource source = new ModifierSource(
+            dto.source().id(),
+            dto.source().name(),
+            dto.source().type()
+        );
+        return new Modifier(dto.value(), dto.type(), source);
+    }
+
+    private Map<StatType, List<ModifierDto>> toDtoModifiers(Map<StatType, List<Modifier>> domainMap) {
+        if (domainMap == null || domainMap.isEmpty()) {
+            return Map.of();
+        }
+        Map<StatType, List<ModifierDto>> result = new LinkedHashMap<>();
+        for (Map.Entry<StatType, List<Modifier>> entry : domainMap.entrySet()) {
+            List<ModifierDto> converted = entry.getValue().stream()
+                .map(mod -> new ModifierDto(
+                    mod.value(),
+                    mod.type(),
+                    new ModifierSourceDto(mod.source().id(), mod.source().name(), mod.source().type())
+                ))
+                .toList();
+            result.put(entry.getKey(), converted);
+        }
+        return result;
     }
 
     public CharacterResponse toResponse(Character c) {
@@ -102,7 +160,7 @@ public class CharacterApiMapper {
         );
 
         List<CharacterResponse.EquippedItemDto> items = c.getEquippedItems().stream()
-            .map(item -> new CharacterResponse.EquippedItemDto(item.id(), item.name(), item.modifiers()))
+            .map(item -> new CharacterResponse.EquippedItemDto(item.id(), item.name(), toDtoModifiers(item.modifiers())))
             .toList();
 
         List<CharacterResponse.EquippedWeaponDto> weapons = c.getEquippedWeapons().stream()
@@ -110,7 +168,7 @@ public class CharacterApiMapper {
                 w.id(),
                 w.name(),
                 w.type(),
-                w.modifiers(),
+                toDtoModifiers(w.modifiers()),
                 w.damageRoll().toString(),
                 w.criticalThreatMin(),
                 w.criticalMultiplier()
@@ -121,7 +179,7 @@ public class CharacterApiMapper {
             .map(a -> new CharacterResponse.EquippedArmorDto(
                 a.id(),
                 a.name(),
-                a.modifiers(),
+                toDtoModifiers(a.modifiers()),
                 a.maxDexterityBonus()
             ))
             .toList();
@@ -130,7 +188,7 @@ public class CharacterApiMapper {
             .map(cond -> new CharacterResponse.ActiveConditionDto(
                 cond.id(),
                 cond.name(),
-                cond.modifiers(),
+                toDtoModifiers(cond.modifiers()),
                 cond.durationRounds(),
                 cond.stackingGroup()
             ))

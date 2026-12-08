@@ -1,6 +1,7 @@
 package com.themis.engine.api.common.error;
 
 import com.themis.engine.domain.ActionNotAvailableException;
+import com.themis.engine.domain.PreconditionFailedException;
 import com.themis.engine.domain.ResourceAlreadyExistsException;
 import com.themis.engine.domain.ResourceNotFoundException;
 import jakarta.persistence.OptimisticLockException;
@@ -176,6 +177,18 @@ public class GlobalExceptionHandler {
             List.of()
         );
         return new ResponseEntity<>(error, HttpStatus.NOT_FOUND);
+    }
+
+    @ExceptionHandler(PreconditionFailedException.class)
+    public ResponseEntity<ErrorResponse> handlePreconditionFailed(PreconditionFailedException ex) {
+        ErrorResponse error = new ErrorResponse(
+            LocalDateTime.now(),
+            HttpStatus.PRECONDITION_FAILED.value(),
+            "Precondition Failed",
+            ex.getMessage(),
+            List.of()
+        );
+        return new ResponseEntity<>(error, HttpStatus.PRECONDITION_FAILED);
     }
 
     @ExceptionHandler(ResourceAlreadyExistsException.class)

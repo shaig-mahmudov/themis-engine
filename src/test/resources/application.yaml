@@ -29,6 +29,14 @@ themis:
     trust-forwarded-headers: ${THEMIS_TRUST_FORWARDED_HEADERS:true}
     trusted-proxy-hops: ${THEMIS_RATE_LIMIT_TRUSTED_PROXY_HOPS:1}
     max-clients: ${THEMIS_RATE_LIMIT_MAX_CLIENTS:256}
+  openapi:
+    enabled: ${THEMIS_OPENAPI_ENABLED:true}
+
+springdoc:
+  api-docs:
+    enabled: ${THEMIS_OPENAPI_ENABLED:true}
+  swagger-ui:
+    enabled: ${THEMIS_OPENAPI_ENABLED:true}
 
 management:
   endpoints:

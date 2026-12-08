@@ -8,17 +8,23 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Controller advice to handle exceptions globally across REST controllers.
@@ -29,28 +35,49 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidationExceptions(MethodArgumentNotValidException ex) {
-        List<String> details = ex.getBindingResult()
-            .getFieldErrors()
-            .stream()
-            .map(FieldError::getDefaultMessage)
-            .collect(Collectors.toList());
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        List<String> details = new ArrayList<>();
+
+        for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
+            String message = fieldError.getDefaultMessage() != null
+                ? fieldError.getDefaultMessage()
+                : "Invalid value";
+            fieldErrors.merge(fieldError.getField(), message, (first, second) -> first + "; " + second);
+            details.add(fieldError.getField() + ": " + message);
+        }
+
+        for (ObjectError globalError : ex.getBindingResult().getGlobalErrors()) {
+            String message = globalError.getDefaultMessage() != null
+                ? globalError.getDefaultMessage()
+                : "Invalid request";
+            details.add(globalError.getObjectName() + ": " + message);
+        }
 
         ErrorResponse error = new ErrorResponse(
             LocalDateTime.now(),
             HttpStatus.BAD_REQUEST.value(),
             "Validation Failed",
             "Input validation failed for request body",
-            details
+            details,
+            fieldErrors
         );
         return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
     }
 
     @ExceptionHandler(HandlerMethodValidationException.class)
     public ResponseEntity<ErrorResponse> handleMethodValidation(HandlerMethodValidationException ex) {
-        List<String> details = ex.getAllErrors()
-            .stream()
-            .map(error -> error.getDefaultMessage() != null ? error.getDefaultMessage() : "Invalid request parameter")
-            .collect(Collectors.toList());
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        List<String> details = new ArrayList<>();
+
+        ex.getParameterValidationResults().forEach(result -> {
+            String paramName = result.getMethodParameter().getParameterName();
+            String field = paramName != null ? paramName : "parameter";
+            result.getResolvableErrors().forEach(err -> {
+                String msg = err.getDefaultMessage() != null ? err.getDefaultMessage() : "Invalid request parameter";
+                fieldErrors.merge(field, msg, (first, second) -> first + "; " + second);
+                details.add(field + ": " + msg);
+            });
+        });
 
         String message = details.isEmpty() ? "Request validation failed" : details.get(0);
 
@@ -59,7 +86,8 @@ public class GlobalExceptionHandler {
             HttpStatus.BAD_REQUEST.value(),
             "Bad Request",
             message,
-            details
+            details,
+            fieldErrors
         );
 
         return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
@@ -67,10 +95,16 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ErrorResponse> handleConstraintViolation(ConstraintViolationException ex) {
-        List<String> details = ex.getConstraintViolations()
-            .stream()
-            .map(ConstraintViolation::getMessage)
-            .collect(Collectors.toList());
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        List<String> details = new ArrayList<>();
+
+        for (ConstraintViolation<?> violation : ex.getConstraintViolations()) {
+            String path = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "parameter";
+            String field = path.contains(".") ? path.substring(path.lastIndexOf('.') + 1) : path;
+            String msg = violation.getMessage() != null ? violation.getMessage() : "Invalid value";
+            fieldErrors.merge(field, msg, (first, second) -> first + "; " + second);
+            details.add(field + ": " + msg);
+        }
 
         String message = details.isEmpty() ? "Request validation failed" : details.get(0);
 
@@ -79,9 +113,52 @@ public class GlobalExceptionHandler {
             HttpStatus.BAD_REQUEST.value(),
             "Bad Request",
             message,
-            details
+            details,
+            fieldErrors
         );
 
+        return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleMalformedBody(HttpMessageNotReadableException ex) {
+        ErrorResponse error = new ErrorResponse(
+            LocalDateTime.now(),
+            HttpStatus.BAD_REQUEST.value(),
+            "Malformed Request Body",
+            "Request body is missing or contains invalid JSON/field types",
+            List.of()
+        );
+        return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> handleMissingParameter(MissingServletRequestParameterException ex) {
+        String field = ex.getParameterName();
+        String msg = "Required request parameter '" + field + "' is missing";
+        ErrorResponse error = new ErrorResponse(
+            LocalDateTime.now(),
+            HttpStatus.BAD_REQUEST.value(),
+            "Validation Failed",
+            msg,
+            List.of(field + ": " + msg),
+            Map.of(field, msg)
+        );
+        return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        String field = ex.getName();
+        String msg = "Invalid value for parameter '" + field + "'";
+        ErrorResponse error = new ErrorResponse(
+            LocalDateTime.now(),
+            HttpStatus.BAD_REQUEST.value(),
+            "Validation Failed",
+            msg,
+            List.of(field + ": " + msg),
+            Map.of(field, msg)
+        );
         return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
     }
 

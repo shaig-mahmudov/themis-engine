@@ -4,6 +4,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.util.List;
 import java.util.Map;
 import com.themis.engine.domain.Modifier;
@@ -23,9 +24,16 @@ public record EquipWeaponRequest(
     @NotNull(message = "Weapon type cannot be null")
     WeaponType type,
 
-    Map<StatType, List<Modifier>> modifiers,
+    Map<
+        @NotNull(message = "Modifier stat type cannot be null") StatType,
+        @NotNull(message = "Modifier list cannot be null") List<@NotNull(message = "Modifier entry cannot be null") Modifier>
+    > modifiers,
 
     @NotBlank(message = "Damage roll cannot be blank")
+    @Pattern(
+        regexp = "^\\s*(?:[1-9]\\d*)?\\s*d\\s*[1-9]\\d*(?:\\s*[+-]\\s*\\d+)?\\s*$",
+        message = "Damage roll must use valid dice notation (e.g., 1d8, 2d6+3)"
+    )
     String damageRoll,
 
     @Min(value = 15, message = "Critical threat minimum must be at least 15")

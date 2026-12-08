@@ -143,4 +143,34 @@ class CombatControllerTest {
                 .content(objectMapper.writeValueAsString(attackReq)))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void testResolveAttack_ValidationFailedWithStructuredFieldErrors() throws Exception {
+        ResolveAttackRequest invalidReq = new ResolveAttackRequest(
+            " ",
+            "",
+            "lswd",
+            25
+        );
+
+        mockMvc.perform(post("/api/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(invalidReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors.attackerId").value("Attacker ID cannot be blank"))
+                .andExpect(jsonPath("$.fieldErrors.targetId").value("Target ID cannot be blank"))
+                .andExpect(jsonPath("$.fieldErrors.d20Roll").value("d20 roll cannot be greater than 20"));
+    }
+
+    @Test
+    void testResolveAttack_MalformedJsonReturns400() throws Exception {
+        mockMvc.perform(post("/api/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{malformed-json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Malformed Request Body"));
+    }
 }

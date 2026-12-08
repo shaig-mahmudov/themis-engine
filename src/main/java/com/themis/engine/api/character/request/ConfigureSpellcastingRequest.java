@@ -18,5 +18,8 @@ public record ConfigureSpellcastingRequest(
 
     @NotNull(message = "Max slots cannot be null")
     @Size(min = 10, max = 10, message = "Max slots must have exactly 10 elements (levels 0-9)")
-    List<Integer> maxSlots
+    List<
+        @NotNull(message = "Slot count cannot be null")
+        @Min(value = 0, message = "Slot count cannot be negative") Integer
+    > maxSlots
 ) {}

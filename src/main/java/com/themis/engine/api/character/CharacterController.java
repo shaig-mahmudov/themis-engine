@@ -17,6 +17,7 @@ import com.themis.engine.domain.StatType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.PositiveOrZero;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -80,8 +81,8 @@ public class CharacterController {
 
     @PostMapping("/{id}/unequip-item")
     public ResponseEntity<CharacterResponse> unequipItem(
-        @PathVariable String id,
-        @RequestParam String itemId
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
+        @RequestParam @NotBlank(message = "Item ID cannot be blank") String itemId
     ) {
         return characterCommandService.unequipItem(id, itemId)
             .map(mapper::toResponse)
@@ -91,7 +92,7 @@ public class CharacterController {
 
     @PostMapping("/{id}/equip-weapon")
     public ResponseEntity<CharacterResponse> equipWeapon(
-        @PathVariable String id,
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
         @Valid @RequestBody EquipWeaponRequest request
     ) {
         return characterCommandService.equipWeapon(id, mapper.toDomain(request))
@@ -102,8 +103,8 @@ public class CharacterController {
 
     @PostMapping("/{id}/unequip-weapon")
     public ResponseEntity<CharacterResponse> unequipWeapon(
-        @PathVariable String id,
-        @RequestParam String weaponId
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
+        @RequestParam @NotBlank(message = "Weapon ID cannot be blank") String weaponId
     ) {
         return characterCommandService.unequipWeapon(id, weaponId)
             .map(mapper::toResponse)
@@ -113,7 +114,7 @@ public class CharacterController {
 
     @PostMapping("/{id}/equip-armor")
     public ResponseEntity<CharacterResponse> equipArmor(
-        @PathVariable String id,
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
         @Valid @RequestBody EquipArmorRequest request
     ) {
         return characterCommandService.equipArmor(id, mapper.toDomain(request))
@@ -124,8 +125,8 @@ public class CharacterController {
 
     @PostMapping("/{id}/unequip-armor")
     public ResponseEntity<CharacterResponse> unequipArmor(
-        @PathVariable String id,
-        @RequestParam String armorId
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
+        @RequestParam @NotBlank(message = "Armor ID cannot be blank") String armorId
     ) {
         return characterCommandService.unequipArmor(id, armorId)
             .map(mapper::toResponse)
@@ -135,8 +136,8 @@ public class CharacterController {
 
     @DeleteMapping("/{id}/conditions/{conditionId}")
     public ResponseEntity<CharacterResponse> removeCondition(
-        @PathVariable String id,
-        @PathVariable String conditionId
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
+        @PathVariable @NotBlank(message = "Condition ID cannot be blank") String conditionId
     ) {
         return characterCommandService.removeCondition(id, conditionId)
             .map(mapper::toResponse)

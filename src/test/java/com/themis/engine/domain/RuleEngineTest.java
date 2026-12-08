@@ -220,4 +220,101 @@ class RuleEngineTest {
         assertEquals(15, swordResult.attackRoll());
         assertEquals(8, swordResult.damageDealt());
     }
+
+    @Test
+    void testCalculateArmorClassHeavyArmorCapsDexToZeroWithTemporaryDexModifiers() {
+        // High base Dexterity (20 -> +5)
+        Character agileTarget = new Character("agile", "Agile Fighter", 5, 14, 20, 14, 10, 10, 10, 40, 5, 4, 4, 1);
+        assertEquals(15, ruleEngine.calculateArmorClass(agileTarget));
+
+        // Equip Heavy Armor (Half-Plate / Stone Plate: +8 Armor, Max Dex 0)
+        Armor heavyArmor = new Armor(
+            "heavy-plate",
+            "Stone Plate",
+            Map.of(StatType.ARMOR_CLASS, java.util.List.of(
+                new Modifier(8, ModifierType.ARMOR, new ModifierSource("heavy-plate", "Stone Plate", SourceType.ITEM))
+            )),
+            0
+        );
+        agileTarget.equipArmor(heavyArmor);
+        assertEquals(18, ruleEngine.calculateArmorClass(agileTarget)); // 10 + 0 (capped) + 8 = 18
+
+        // Apply temporary Dexterity spell buff (+4 Enhancement to DEXTERITY -> Dex 24 -> +7)
+        Condition catsGrace = new Condition(
+            "cats-grace",
+            "Cat's Grace",
+            Map.of(StatType.DEXTERITY, java.util.List.of(
+                new Modifier(4, ModifierType.ENHANCEMENT, new ModifierSource("cats-grace", "Cat's Grace", SourceType.SPELL))
+            )),
+            5,
+            null
+        );
+        agileTarget.applyCondition(catsGrace);
+        assertEquals(18, ruleEngine.calculateArmorClass(agileTarget)); // Still capped at 0!
+
+        // Apply temporary DEXTERITY-typed modifier directly on ARMOR_CLASS (+3)
+        EquippableItem dexCharm = new EquippableItem(
+            "dex-charm",
+            "Dexterity AC Charm",
+            Map.of(StatType.ARMOR_CLASS, java.util.List.of(
+                new Modifier(3, ModifierType.DEXTERITY, new ModifierSource("dex-charm", "Dexterity AC Charm", SourceType.ITEM))
+            ))
+        );
+        agileTarget.equip(dexCharm);
+        assertEquals(18, ruleEngine.calculateArmorClass(agileTarget)); // Direct DEXTERITY AC modifier must not bypass maxDex 0!
+
+        // Verify resolveAttack respects the capped AC 18:
+        // Attacker BAB +1, STR +2 = +3. Roll 15 -> total 18 vs AC 18 -> Hit!
+        var mockRng = mock(RandomGenerator.class);
+        when(mockRng.nextInt(1, 9)).thenReturn(4);
+        var hitResult = ruleEngine.resolveAttack(attacker, longsword, agileTarget, 15, mockRng);
+        assertTrue(hitResult.isHit());
+        assertEquals(18, hitResult.attackRoll());
+    }
+
+    @Test
+    void testCalculateArmorClassMediumArmorCapsTemporaryDexToTwoAndPreservesPenalties() {
+        // Base Dex 12 (+1)
+        Character ranger = new Character("ranger", "Ranger", 3, 14, 12, 12, 10, 12, 10, 24, 3, 3, 3, 1);
+
+        // Equip Medium Armor (Breastplate: +6 Armor, Max Dex 2)
+        Armor breastplate = new Armor(
+            "breastplate",
+            "Breastplate",
+            Map.of(StatType.ARMOR_CLASS, java.util.List.of(
+                new Modifier(6, ModifierType.ARMOR, new ModifierSource("breastplate", "Breastplate", SourceType.ITEM))
+            )),
+            2
+        );
+        ranger.equipArmor(breastplate);
+        assertEquals(17, ruleEngine.calculateArmorClass(ranger)); // 10 + 1 + 6 = 17
+
+        // Apply temporary +6 Enhancement to DEXTERITY -> Dex 18 (+4), capped to +2 by Medium Armor
+        Condition dexBoost = new Condition(
+            "dex-boost",
+            "Greater Cat's Grace",
+            Map.of(StatType.DEXTERITY, java.util.List.of(
+                new Modifier(6, ModifierType.ENHANCEMENT, new ModifierSource("dex-boost", "Greater Cat's Grace", SourceType.SPELL))
+            ))
+        );
+        ranger.applyCondition(dexBoost);
+        assertEquals(18, ruleEngine.calculateArmorClass(ranger)); // 10 + 2 (capped) + 6 = 18
+
+        // Remove boost and apply heavy Dex penalty (-6 -> Dex 6 -> -2): negative Dex still reduces AC
+        ranger.removeCondition(dexBoost);
+        Condition clumsy = new Condition(
+            "clumsy",
+            "Clumsy",
+            Map.of(StatType.DEXTERITY, java.util.List.of(
+                new Modifier(-6, ModifierType.UNTYPED, new ModifierSource("clumsy", "Clumsy", SourceType.CONDITION))
+            ))
+        );
+        ranger.applyCondition(clumsy);
+        assertEquals(14, ruleEngine.calculateArmorClass(ranger)); // 10 - 2 + 6 = 14
+    }
+
+    @Test
+    void testCalculateArmorClassRejectsNullCharacter() {
+        assertThrows(IllegalArgumentException.class, () -> ruleEngine.calculateArmorClass(null));
+    }
 }

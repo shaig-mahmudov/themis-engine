@@ -40,11 +40,23 @@ public class ModifierStack implements java.io.Serializable {
         return List.copyOf(modifiers);
     }
 
+    private record SourceKey(String id, SourceType type) {}
+
+    /**
+     * Alias for {@link #getTotal()} returning the resolved effective modifier value.
+     */
+    public int getEffectiveValue() {
+        return getTotal();
+    }
+
     /**
      * Calculates the total value of all active modifiers in the stack.
      * Enforces the following rules:
-     * 1. Stackable modifier types (e.g., DODGE, UNTYPED) sum up.
-     * 2. Non-stackable modifier types (e.g., ENHANCEMENT, MORALE):
+     * 1. Modifiers from the same source identity (source id + source type) do not stack
+     *    within the same modifier type; only the highest positive bonus and worst negative
+     *    penalty apply per source.
+     * 2. Stackable modifier types (e.g., DODGE, UNTYPED) sum resolved values across distinct sources.
+     * 3. Non-stackable modifier types (e.g., ENHANCEMENT, MORALE, ARMOR, DEXTERITY):
      *    - The highest positive bonus applies.
      *    - The worst (most negative) penalty applies.
      *    - Both the highest bonus and worst penalty apply (they net out).
@@ -63,12 +75,13 @@ public class ModifierStack implements java.io.Serializable {
             ModifierType type = entry.getKey();
             List<Modifier> mods = entry.getValue();
 
-            // Group by source within this modifier type to prevent identical sources from stacking
-            Map<ModifierSource, List<Modifier>> groupedBySource = mods.stream()
-                    .collect(Collectors.groupingBy(Modifier::source));
+            // Group by source identity (id + SourceType) within this modifier type
+            // so identical sources never stack even if display names differ.
+            Map<SourceKey, List<Modifier>> groupedBySource = mods.stream()
+                    .collect(Collectors.groupingBy(m -> new SourceKey(m.source().id(), m.source().type())));
 
-            List<Integer> resolvedPositiveBonuses = new java.util.ArrayList<>();
-            List<Integer> resolvedNegativePenalties = new java.util.ArrayList<>();
+            List<Integer> resolvedPositiveBonuses = new ArrayList<>();
+            List<Integer> resolvedNegativePenalties = new ArrayList<>();
 
             for (List<Modifier> sourceMods : groupedBySource.values()) {
                 int maxBonus = sourceMods.stream()

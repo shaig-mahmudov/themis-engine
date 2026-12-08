@@ -8,6 +8,20 @@ import java.util.random.RandomGenerator;
 public class RuleEngine {
 
     /**
+     * Calculates a character's effective Armor Class in accordance with ADR-002,
+     * applying non-stacking modifier rules and equipped armor Max Dexterity bonus caps.
+     *
+     * @param character the target Character
+     * @return the effective Armor Class
+     */
+    public int calculateArmorClass(Character character) {
+        if (character == null) {
+            throw new IllegalArgumentException("Character cannot be null");
+        }
+        return character.getArmorClass();
+    }
+
+    /**
      * Resolves an attack from an attacker against a target using a specific weapon.
      * Enforces automatic hits (20), automatic misses (1), critical threat confirmation,
      * strength/dexterity scaling based on weapon type, and applying resolved damage.
@@ -43,7 +57,7 @@ public class RuleEngine {
             + attacker.getAttributeModifier(attackAttribute)
             + attacker.getAttackBonusWith(weapon);
         int totalAttackRoll = d20Roll + attackBonus;
-        int targetAc = target.getArmorClass();
+        int targetAc = calculateArmorClass(target);
 
         boolean isHit = (d20Roll == 20) || (d20Roll != 1 && totalAttackRoll >= targetAc);
         

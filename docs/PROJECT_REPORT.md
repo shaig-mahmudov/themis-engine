@@ -1,16 +1,15 @@
 # Themis Engine Project Report
 
-**Assessment date:** 2026-08-03 (refreshed from the 2026-07-18 baseline)  
-**Repository version assessed:** `main` at `5336580`  
+**Assessment date:** 2026-12-10  
 **Application version:** `0.0.1-SNAPSHOT`
 
 ## Executive summary
 
-Themis Engine is a Java 21 and Spring Boot 3.5.15 backend that models a focused subset of Pathfinder First Edition rules. Its strongest asset is a tested domain model for modifier stacking, character-derived statistics, action economy, spell slots, attacks, armor/Dexterity caps, and initiative-based encounters. The application exposes those rules through a secured REST API and persists character and encounter aggregates in PostgreSQL, with Redis used as a read/write-through Spring cache.
+Themis Engine is a Java 21 and Spring Boot 3.5.15 backend that models a focused subset of Pathfinder First Edition rules. Its strongest asset is a tested domain model for modifier stacking, character-derived statistics, action economy, spell slots, attacks, armor/Dexterity caps, and initiative-based encounters. The application exposes those rules through a secured REST API documented via OpenAPI 3 / Swagger UI and persists character and encounter aggregates in PostgreSQL, with Redis used as a read-through/write-through Spring cache and distributed rate-limit store.
 
-The project is a functional service rather than only an architectural prototype. A fresh test run completed successfully with **134 tests run, 0 failures, 0 errors, and 1 skipped test**. Eight Flyway migrations were validated and applied against the H2 compatibility database during that run. The API surface now covers armor equip/unequip and removal of active conditions by ID, and both aggregates enforce optimistic locking through JPA `@Version` columns surfaced as `409 Conflict` responses.
+The project is a functional, production-hardened service. Eight Flyway migrations validate and apply cleanly, `Character` and `Encounter` collections use `LAZY + SUBSELECT` fetching, inverse-collection edits increment aggregate `@Version` columns deterministically, `ETag`/`If-Match` preconditions protect concurrent writes alongside `@Retryable` optimistic-lock retries, and all API request/response modifier contracts use validated `ModifierDto` / `ModifierSourceDto` records.
 
-The architecture is best described as **hexagonal-inspired** with an explicit application layer introduced in Phase 10: domain entities are free of persistence and web concerns, repository ports isolate JPA, application services handle use-case orchestration and transaction boundaries, and the API layer contains only controllers, DTOs, and mappers. ArchUnit rules (27 tests) enforce the layer boundaries on every build. Production readiness is improved since the previous assessment (mandatory CORS allowlist, bounded rate-limit map, public-health-only actuator policy, aggregate versioning), but gaps remain in OpenAPI documentation, WebSocket/real-time delivery, and broader Pathfinder content coverage.
+The architecture follows **Hexagonal Architecture** with an explicit application layer: domain entities are free of persistence and web concerns, repository ports isolate JPA (`findFreshById` on write paths, `findById` on read paths), application services handle use-case orchestration, metrics, MDC logging, and transaction boundaries, and the API layer contains only controllers, DTOs, and mappers. ArchUnit rules (28 tests) enforce these boundaries on every build.
 
 ## Assessment scope and method
 
@@ -29,13 +28,12 @@ Repository snapshot metrics:
 
 | Measure | Count |
 | --- | ---: |
-| Main Java source files | 81 |
-| Test Java source files | 23 |
-| REST endpoint methods | 22 |
+| Main Java source files | 95 |
+| Test Java source files | 34 |
+| REST endpoint methods | 29 |
 | Flyway migrations | 8 (7 SQL, 1 Java) |
 | Standalone ADRs | 3 |
-| ArchUnit guardrail tests | 27 |
-| Fresh test result | 134 run, 0 failed, 0 errors, 1 skipped |
+| ArchUnit guardrail tests | 28 |
 
 ## Product purpose and implemented capabilities
 
@@ -55,14 +53,13 @@ The application acts as a deterministic rules referee and state manager for char
 - API-key authentication, per-IP rate limiting, health checks, and JSON logs;
 - Docker packaging, Docker Compose, and GitHub Actions CI.
 
-Not yet implemented despite appearing in the original roadmap or dependencies:
+Not yet implemented despite appearing in the original roadmap:
 
-- WebSocket/STOMP endpoints or real-time event publication;
+- WebSocket/STOMP endpoints or real-time event publication (removed unused starter dependency until domain events are ready);
 - a comprehensive Pathfinder content catalog for classes, feats, spells, prerequisites, and monsters;
 - spatial/grid rules, maneuvers, attacks of opportunity, resistances, or saving-throw resolution;
-- OpenAPI/Swagger documentation;
-- Prometheus registry integration that makes `/actuator/prometheus` available;
-- user/tenant identity, authorization roles, or API-key rotation.
+- user/tenant identity, authorization roles, or API-key rotation;
+- list/search endpoints with pagination and participant removal from encounters.
 
 ## Technology profile
 
@@ -70,14 +67,14 @@ Not yet implemented despite appearing in the original roadmap or dependencies:
 | --- | --- |
 | Runtime | Java 21 |
 | Framework | Spring Boot 3.5.15 |
-| HTTP/API | Spring MVC, Bean Validation, Spring Security |
-| Persistence | Spring Data JPA, Hibernate, PostgreSQL |
+| HTTP/API | Spring MVC, Bean Validation, Spring Security, OpenAPI 3 / Swagger UI (`springdoc-openapi`) |
+| Persistence | Spring Data JPA, Hibernate, PostgreSQL (`LAZY + SUBSELECT` collections, `open-in-view: false`) |
 | Schema management | Flyway SQL and Java migrations |
-| Cache | Spring Cache with Redis in the default profile; in-memory simple cache in tests |
-| Traffic control | Bucket4j, local in-memory buckets |
-| Observability | Spring Actuator and Logstash JSON encoder |
-| Tests | JUnit 5, Spring Boot Test, MockMvc, H2 PostgreSQL mode, Testcontainers scaffolding |
-| Delivery | Maven Wrapper, multi-stage Docker build, Docker Compose, GitHub Actions |
+| Cache | Spring Cache with deterministic JSON snapshots in Redis (`TransactionAwareCacheDecorator` + immediate rollback eviction); `simple` cache in local default tests |
+| Traffic control | Distributed Redis Lua rate limiter with local Bucket4j `InMemoryRateLimitBackend` fallback and right-hop `X-Forwarded-For` support |
+| Observability | Spring Actuator (`/actuator/health` public, `/actuator/prometheus` API-key protected), Micrometer Prometheus registry, retry-safe operation metrics, Logstash JSON logs with MDC |
+| Tests | JUnit 5, Spring Boot Test, MockMvc, H2 PostgreSQL mode, PostgreSQL 15 + Redis 7 CI service containers, Testcontainers scaffolding |
+| Delivery | Maven Wrapper (`byte-buddy-agent` Surefire wiring), multi-stage Docker build (`target/themis-engine.jar`), Docker Compose, GitHub Actions |
 
 ## Architecture
 
@@ -176,7 +173,7 @@ All `/api/**` routes require the `X-API-KEY` header. Actuator routes are public.
 | POST | `/api/encounters/{id}/next-turn` | Advance active participant/round |
 | POST | `/api/encounters/{id}/end` | End an encounter |
 
-The API still lacks list/search, item/weapon unequip, pagination, versioning, and idempotency controls. The previously-asymmetric unequip-armor and remove-condition-by-ID gaps were resolved in Phase 9. Character IDs come from callers, while encounter IDs are generated by the server.
+The API now provides `ETag` response headers, optional `If-Match` preconditions (`412 Precondition Failed`), symmetric `DELETE` endpoints (`/api/characters/{id}`, `/api/characters/{id}/items/{itemId}`, `/weapons/{weaponId}`, `/armors/{armorId}`, `/api/encounters/{id}`), OpenAPI 3 documentation (`/v3/api-docs`, `/swagger-ui.html`), and `404`/`409` error contracts. List/search pagination, encounter participant removal, and idempotency keys remain future API backlog items. Character IDs come from callers, while encounter IDs are generated by the server.
 
 ## Persistence and cache design
 
@@ -195,103 +192,37 @@ Flyway history:
 | V7 | Equipped armor |
 | V8 | Optimistic-lock `version` columns on `characters` and `encounters` |
 
-Repository adapters use `@Cacheable` on reads and `@CachePut` on saves for both aggregates. The production/default cache is Redis with a 60-minute TTL and typed Jackson serialization; tests use Spring's simple in-memory cache. PostgreSQL remains the system of record.
+Repository adapters use `@Cacheable` on reads (`findById`) and `@CachePut` / `@CacheEvict` on saves/deletes, while write-path commands load authoritative state via `findFreshById` and unwrap `TransactionAwareCacheDecorator` on optimistic-lock failures so evictions execute immediately even on rollback. Cache values use deterministic immutable snapshot records (`CharacterCacheSerializer`, `EncounterCacheSerializer`) with no permissive polymorphic typing. PostgreSQL remains the system of record.
 
 ## Security and operational posture
 
-Implemented safeguards include stateless security, API-key validation for `/api/**`, request validation, consistent business-error responses, a non-root runtime container user, JSON logging, health checks, and basic throttling.
+Implemented safeguards include stateless security, API-key validation for `/api/**` and `/actuator/prometheus` (only `/actuator/health` and `/error` are always public, with OpenAPI toggled via `THEMIS_OPENAPI_ENABLED`), request validation via `ModifierDto`/`ModifierSourceDto`, consistent business-error responses (`400`, `401`, `404`, `409`, `412`, `429`, `500` with correlation ID), a non-root runtime container user with `HEALTHCHECK`, JSON logs with MDC, and distributed Redis rate limiting with right-hop `X-Forwarded-For` support.
 
-The following must be addressed before an internet-facing production deployment:
+Remaining production considerations:
 
-1. Enforce non-default API keys and database passwords at startup. Phase 9 made CORS and CORS-origin misconfiguration fatal at startup and removed in-image secret defaults. The API key is validated as non-blank at filter initialization, and production application.yaml requires both `THEMIS_API_KEY` and `SPRING_DATASOURCE_PASSWORD` without fallbacks, though test and docker-compose configurations retain development defaults for convenience.
-2. Tighten actuator exposure beyond `/actuator/health` if additional endpoints are enabled in the future. Phase 9 already restricts public access to `/actuator/health` and `/error`, with all other actuator routes requiring the API key.
-3. Use a reverse proxy or trusted-proxy header policy. Phase 9 made `X-Forwarded-For` opt-in (`themis.rate-limit.trust-forwarded-headers=false` by default) and bounded the in-memory rate-limit map, but distributed Redis-backed buckets are still recommended for multi-instance deployments.
-4. Avoid returning raw exception messages from unexpected failures. Phase 9 introduced a generic handler that returns a stable public message with a server-side correlation ID for `500` responses.
-5. Review Redis typed deserialization and isolate Redis from untrusted writers. `LaissezFaireSubtypeValidator` is still permissive by design.
+1. Ensure strong non-default `THEMIS_API_KEY` and `SPRING_DATASOURCE_PASSWORD` values are supplied in production (`.env.example` and `docker-compose.override.yml` enforce explicit values).
+2. Add user/tenant authentication and API-key rotation if multi-tenant access control is introduced.
+3. Add explicit idempotency keys for non-idempotent retried HTTP requests at the edge.
 
-The Docker image uses a two-stage build and a non-root Alpine JRE. Compose correctly waits for PostgreSQL and Redis health. Production secrets should be supplied via environment variables (`.env.example` documents the required variables).
+The Docker image uses a two-stage build (`target/themis-engine.jar`), a non-root Alpine JRE, and a container `HEALTHCHECK`. Compose waits for PostgreSQL and Redis health and boots standalone cleanly with explicit CORS/rate-limit settings.
 
 ## Test and quality assessment
 
-Fresh verification command:
-
-```powershell
-mvn -B test
-```
-
-Result on 2026-08-03:
-
-```text
-Tests run: 134, Failures: 0, Errors: 0, Skipped: 1
-BUILD SUCCESS
-```
-
-The suite covers domain rules, application command/query services, controller behavior, API mapper null-safety, security and rate-limit filters, optimistic-locking conflicts, JPA adapter round trips, and ArchUnit boundary enforcement. Flyway validated all eight migrations. The skipped `ThemisEngineApplicationTests` context test is guarded by Testcontainers and requires Docker.
-
-Important limitations:
-
-- integration tests run against H2 in PostgreSQL compatibility mode in the default suite; the GitHub Actions workflow additionally exercises real PostgreSQL and Redis service containers;
-- Redis behavior and serialization are not integration-tested against Redis in the local suite;
-- the skipped Testcontainers application-context test runs only when Docker is available;
-- the test run reports minor Spring warnings for redundant explicit H2 dialect selection and the auto-configured development user password (harmless because API-key auth is the actual auth path).
-
-## Strengths
-
-- The central rules have focused unit tests and deterministic randomness injection.
-- Aggregates enforce constructor and mutation invariants instead of relying only on controller validation.
-- API request models are separated from domain models via dedicated API mappers; controllers are thin delegates.
-- Repository ports isolate JPA and make transactional orchestration understandable.
-- Cross-character combat updates occur within one Spring transaction.
-- Flyway owns the schema and includes an explicit Java data migration for a domain contract change (V6, modifier sources).
-- Structured modifier sources and source-aware stacking solve a subtle rules problem cleanly.
-- JPA `@Version` columns on both aggregates prevent lost updates and surface conflicts as HTTP `409` (Phase 9).
-- An explicit application layer with command records and ArchUnit guardrails keeps framework concerns outside the rules core.
-- Docker and CI configuration provide a usable delivery baseline, including real PostgreSQL and Redis service containers in GitHub Actions.
+The suite covers domain rules, application command/query services, controller behavior, `ETag`/`If-Match` preconditions, API mapper validation, security and rate-limit filters, optimistic-locking concurrency retries, JPA adapter round trips with cache eviction, live Redis 7 + PostgreSQL 15 integration (in CI), and 28 ArchUnit boundary rules. Flyway validates all eight migrations.
 
 ## Risks and improvement priorities
 
-### High priority
+### Remaining product/API backlog
 
-| Finding | Impact | Recommendation |
-| --- | --- | --- |
-| PostgreSQL production path is not part of the always-running local suite | H2 compatibility can miss PostgreSQL SQL, type, locking, and migration differences | Run Testcontainers PostgreSQL tests in CI (done) and make the database adapter suite target PostgreSQL locally as well |
-
-### Medium priority
-
-| Finding | Impact | Recommendation |
-| --- | --- | --- |
-| Prometheus is configured but no Prometheus registry dependency is present | `/actuator/prometheus` is advertised yet the test startup exposes only one actuator endpoint | Add `micrometer-registry-prometheus` or remove the endpoint claim/configuration |
-| WebSocket starter is unused | Dependency and README imply a real-time interface that does not exist | Implement a documented event channel or remove the starter and roadmap claim |
-| No API schema/versioning | Consumers must infer payloads from Java records and may be broken by changes | Add OpenAPI, examples, error contracts, and an API versioning policy |
-| Eager aggregate collections and open-in-view default | Larger characters can cause excessive queries/memory use and hide accidental web-layer loading | Disable open-in-view, profile aggregate loading, and use explicit fetch plans |
-| Redis cache has no tested degradation policy | Redis outages or incompatible serialized values can fail otherwise valid reads | Add Redis integration tests, eviction/version strategy, and a deliberate fail-open/fail-closed policy |
-| No explicit `UserDetailsService` bean | Spring Boot auto-configures an in-memory user with a generated password, which is irrelevant for the API-key auth path but still logs a warning | Exclude the `UserDetailsServiceAutoConfiguration` or provide an explicit dummy bean to suppress the warning |
-
-### Product/API backlog
-
-- Add list and delete operations plus symmetric weapon/item unequip. (Armor unequip and condition removal by ID were added in Phase 9.)
-- Define encounter participant replacement/removal and duplicate-ID behavior.
-- Add idempotency keys for mutating commands where retries are expected.
+- Add list/search endpoints with pagination and encounter participant removal/replacement.
+- Add idempotency keys for mutating commands at the HTTP boundary.
 - Separate authentication identities and authorization scopes if multiple clients/users are planned.
-- Publish domain events for character/encounter changes before adding WebSocket delivery.
-- Expand rules coverage incrementally with ADRs for ambiguous Pathfinder interpretations.
+- Publish domain events for character/encounter changes before adding real-time WebSocket/SSE delivery.
+- Expand Pathfinder rules coverage incrementally (contextual AC, maneuvers, resistances, multiclass spellcasting) behind ADRs.
 
 ## Documentation accuracy
 
-The README is valuable as the original architectural direction, `Walkthrough.md` is a chronological implementation log, and this report is the current-state reference.
-
-Key differences from the current code:
-
-- the README describes WebSocket support and a wider Pathfinder content model that have not been implemented;
-- its example value objects and entities were outdated;
-- Redis caches fully computed Character domain aggregate root rather than raw database entities;
-- Prometheus is configured for exposure but lacks the registry dependency;
-- the walkthrough's earlier test total is stale; the fresh result is 134 tests run with 1 skipped;
-- ADR links previously pointed to a root `DECISIONS.md`; the decision records now live under `docs/ADR/`.
-
-The walkthrough was refreshed on 2026-08-03 with two additional phases (Phase 9: Armor/Optimistic Locking, Phase 10: Application Layer/Commands) and the verification results were updated to 134 tests.
-
-For ongoing maintenance, use this report for the current-state overview, `Walkthrough.md` for history, and [the ADR index](ADR/DECISIONS.md) for durable decisions.
+This report reflects the current `main` codebase after P1/P2/P3 hardening. The README describes the original architectural vision (including planned WebSocket real-time support), `Walkthrough.md` records historical phases 1–10, and [the ADR index](ADR/DECISIONS.md) tracks durable domain decisions.
 
 ## Recommended delivery sequence
 

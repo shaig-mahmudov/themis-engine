@@ -57,11 +57,4 @@ public record Weapon(
     public List<Modifier> getModifiersFor(StatType statType) {
         return modifiers.getOrDefault(statType, List.of());
     }
-
-    /**
-     * Helper to represent this weapon as a general EquippableItem.
-     */
-    public EquippableItem toEquippableItem() {
-        return new EquippableItem(id, name, modifiers);
-    }
 }

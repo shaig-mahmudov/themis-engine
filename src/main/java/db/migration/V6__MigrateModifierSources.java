@@ -10,7 +10,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.util.Iterator;
 import java.util.Map;
 
 public class V6__MigrateModifierSources extends BaseJavaMigration {
@@ -63,9 +62,7 @@ public class V6__MigrateModifierSources extends BaseJavaMigration {
         }
 
         boolean modified = false;
-        Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> field = fields.next();
+        for (Map.Entry<String, JsonNode> field : root.properties()) {
             JsonNode modifiersArray = field.getValue();
             if (modifiersArray.isArray()) {
                 for (JsonNode modifier : modifiersArray) {

@@ -46,13 +46,13 @@ Eliminate the highest-risk data consistency and deployment problems before chang
 - Add JPA `@Version` columns to character and encounter persistence entities. ✅
 - Add corresponding Flyway migrations and propagate aggregate versions through repository mappings. ✅
 - Translate optimistic-lock failures into HTTP `409 Conflict` responses. ✅
-- Consider exposing versions as response fields or ETags so clients can perform conditional mutations. ⚠️ (versions exposed in EncounterResponse; CORS allows ETag/If-Match headers but controllers do not yet emit ETag headers or enforce If-Match for conditional requests)
-- Set `spring.jpa.open-in-view=false` and ensure all required aggregate data is loaded inside transactions. ❌ (open-in-view still at defaults)
-- Make production API keys and database credentials mandatory instead of relying on known defaults. ⚠️ partial (CORS allowlist is now mandatory; secrets still have fallback defaults, but docker-compose.override.yml + .env.example enforce explicit environment variables)
+- Consider exposing versions as response fields or ETags so clients can perform conditional mutations. ✅ (`ETag` response headers and `If-Match` `412 Precondition Failed` implemented)
+- Set `spring.jpa.open-in-view=false` and ensure all required aggregate data is loaded inside transactions. ✅ (`open-in-view: false`, `LAZY + SUBSELECT` collections, `findFreshById` on write paths)
+- Make production API keys and database credentials mandatory instead of relying on known defaults. ⚠️ partial (CORS allowlist is now mandatory; API key/DB password have no fallback in production `application.yaml`, while `docker-compose.override.yml` + `.env.example` enforce explicit environment variables)
 - Restrict CORS through environment-specific origin allowlists. ✅
-- Define an explicit actuator exposure and authentication policy. ✅ (only `/actuator/health` and `/error` are public)
-- Trust `X-Forwarded-For` only when the application is behind configured trusted proxies. ✅ (opt-in via `themis.rate-limit.trust-forwarded-headers=false` default)
-- Replace the unbounded, application-local rate-limit map with bounded or distributed storage. ✅ (bounded via `themis.rate-limit.max-clients` with LRU eviction; distributed/Redis-backed buckets remain future work)
+- Define an explicit actuator exposure and authentication policy. ✅ (`/actuator/health` and `/error` are public; `/actuator/prometheus` requires `X-API-KEY`)
+- Trust `X-Forwarded-For` only when the application is behind configured trusted proxies. ✅ (opt-in via `themis.rate-limit.trust-forwarded-headers=false` default, selecting right-hand trusted hop via `themis.rate-limit.trusted-proxy-hops`)
+- Replace the unbounded, application-local rate-limit map with bounded or distributed storage. ✅ (distributed Redis Lua rate limiter with lock-free bounded `InMemoryRateLimitBackend` fallback)
 - Stop returning internal exception messages from unexpected failures; log a correlation ID instead. ✅
 
 ### Logic work
@@ -408,15 +408,15 @@ Publish a stable integration contract and add real-time capabilities only after 
 
 ### API work
 
-- Add OpenAPI documentation with request, response, and error examples.
-- Adopt consistent problem responses, preferably RFC 9457-compatible.
+- Add OpenAPI documentation with request, response, and error examples. ✅ (`springdoc-openapi-starter-webmvc-ui` + `OpenApiConfiguration` with `X-API-KEY` scheme)
+- Adopt consistent problem responses, preferably RFC 9457-compatible. ✅ (consistent `ErrorResponse` across `GlobalExceptionHandler` and security filters with `400`/`401`/`404`/`409`/`412`/`429`/`500`)
 - Define API versioning and compatibility policy.
 - Add missing symmetric operations:
-  - unequip item;
-  - unequip weapon;
-  - remove condition/effect;
+  - unequip item; ✅ (`POST /unequip-item` & `DELETE /items/{itemId}`)
+  - unequip weapon; ✅ (`POST /unequip-weapon` & `DELETE /weapons/{weaponId}`)
+  - remove condition/effect; ✅ (`DELETE /conditions/{conditionId}`)
   - remove encounter participant;
-  - delete/archive character and encounter where required.
+  - delete/archive character and encounter where required. ✅ (`DELETE /api/characters/{id}` & `DELETE /api/encounters/{id}`)
 - Add list/search endpoints with pagination.
 - Standardize ID generation and validation.
 - Add idempotency-key and optimistic-version requirements to mutation documentation.
@@ -439,18 +439,18 @@ If events must be delivered to external systems reliably, introduce a transactio
 
 ### Observability work
 
-- Add `micrometer-registry-prometheus` or remove the unsupported Prometheus configuration.
-- Add metrics for request latency, rule failures, conflicts, cache results, rate-limit rejections, and encounter operations.
-- Include correlation IDs in logs and error responses.
+- Add `micrometer-registry-prometheus` or remove the unsupported Prometheus configuration. ✅ (`micrometer-registry-prometheus` added and `/actuator/prometheus` secured behind `X-API-KEY`)
+- Add metrics for request latency, rule failures, conflicts, cache results, rate-limit rejections, and encounter operations. ✅ (retry-safe operation/latency/retry counters across Character, Combat, and Encounter command services)
+- Include correlation IDs in logs and error responses. ✅
 - Add tracing only when there is a real distributed call path to trace.
 - Configure alerts and dashboards around service-level objectives.
 
 ### Cache work
 
-- Cache immutable response snapshots or projections rather than mutable domain aggregates.
-- Version cache payloads and define invalidation after successful commits.
-- Avoid permissive polymorphic deserialization where possible.
-- Add Redis Testcontainers tests and an explicit outage/degradation policy.
+- Cache immutable response snapshots or projections rather than mutable domain aggregates. ✅ (immutable snapshot records in `CharacterCacheSerializer` & `EncounterCacheSerializer`; write paths use `findFreshById`)
+- Version cache payloads and define invalidation after successful commits. ✅ (`TransactionAwareCacheDecorator` with immediate rollback eviction on optimistic-lock failures)
+- Avoid permissive polymorphic deserialization where possible. ✅ (snapshot records with explicit fields, no `LaissezFaireSubtypeValidator`)
+- Add Redis Testcontainers tests and an explicit outage/degradation policy. ✅ (`RedisIntegrationTest` runs in CI against live Redis 7; rate limiter falls back to in-memory on Redis error)
 
 ### Deliverables
 

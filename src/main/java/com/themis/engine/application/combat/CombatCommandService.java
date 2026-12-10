@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.retry.RetryContext;
 import org.springframework.retry.annotation.Backoff;
@@ -37,17 +38,19 @@ import java.util.random.RandomGenerator;
 @Transactional
 @Retryable(
     retryFor = {
-        org.springframework.dao.OptimisticLockingFailureException.class,
+        OptimisticLockingFailureException.class,
         ObjectOptimisticLockingFailureException.class,
         OptimisticLockException.class
     },
-    maxAttempts = 3,
+    maxAttempts = CombatCommandService.MAX_RETRY_ATTEMPTS,
     backoff = @Backoff(delay = 50, maxDelay = 100, multiplier = 2.0)
 )
 public class CombatCommandService {
 
+    public static final int MAX_RETRY_ATTEMPTS = 3;
     public static final String METRIC_ATTACK_COUNT = "themis.combat.attack.count";
     public static final String METRIC_ATTACK_TIME = "themis.combat.attack.time";
+    public static final String METRIC_OPTIMISTIC_LOCK_RETRY = "themis.optimistic_lock.retry.count";
 
     private static final Logger log = LoggerFactory.getLogger(CombatCommandService.class);
 
@@ -79,13 +82,12 @@ public class CombatCommandService {
 
     private static class ReplayingRandom implements RandomGenerator {
         private final RandomGenerator delegate;
-        private final List<Integer> recorded = new ArrayList<>();
+        private final List<Integer> recorded;
         private int index = 0;
-        private final boolean replaying;
 
-        public ReplayingRandom(RandomGenerator delegate, boolean replaying) {
+        public ReplayingRandom(RandomGenerator delegate, List<Integer> sharedRecorded) {
             this.delegate = delegate;
-            this.replaying = replaying;
+            this.recorded = sharedRecorded;
         }
 
         @Override
@@ -95,22 +97,13 @@ public class CombatCommandService {
 
         @Override
         public int nextInt(int origin, int bound) {
-            if (replaying && index < recorded.size()) {
+            if (index < recorded.size()) {
                 return recorded.get(index++);
             }
             int val = delegate.nextInt(origin, bound);
-            if (!replaying) {
-                recorded.add(val);
-            }
+            recorded.add(val);
+            index++;
             return val;
-        }
-
-        public List<Integer> getRecorded() {
-            return recorded;
-        }
-
-        public void setRecorded(List<Integer> previous) {
-            this.recorded.addAll(previous);
         }
     }
 
@@ -125,6 +118,7 @@ public class CombatCommandService {
 
         Timer.Sample sample = Timer.start(meterRegistry);
         String outcome = "error";
+        boolean recordFinalMetrics = true;
 
         String prevCharacterId = MDC.get("characterId");
         String prevTargetId = MDC.get("targetId");
@@ -139,21 +133,17 @@ public class CombatCommandService {
             MDC.put("weaponId", weaponId);
         }
 
+        RetryContext context = RetrySynchronizationManager.getContext();
+
         try {
             RandomGenerator activeRandom = this.random;
-            RetryContext context = RetrySynchronizationManager.getContext();
-
             if (context != null) {
-                List<Integer> previousRolls = (List<Integer>) context.getAttribute("combat.random.rolls");
-                if (previousRolls != null) {
-                    ReplayingRandom replayer = new ReplayingRandom(this.random, true);
-                    replayer.setRecorded(previousRolls);
-                    activeRandom = replayer;
-                } else {
-                    ReplayingRandom recorder = new ReplayingRandom(this.random, false);
-                    context.setAttribute("combat.random.rolls", recorder.getRecorded());
-                    activeRandom = recorder;
+                List<Integer> recordedRolls = (List<Integer>) context.getAttribute("combat.random.rolls");
+                if (recordedRolls == null) {
+                    recordedRolls = new ArrayList<>();
+                    context.setAttribute("combat.random.rolls", recordedRolls);
                 }
+                activeRandom = new ReplayingRandom(this.random, recordedRolls);
             }
 
             if (attackerId == null || attackerId.isBlank()) {
@@ -208,9 +198,21 @@ public class CombatCommandService {
                 attackerId, targetId, weaponId, outcome, result.attackRoll(), result.damageDealt()
             );
             return result;
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            boolean willRetry = context != null && (context.getRetryCount() + 1) < MAX_RETRY_ATTEMPTS;
+            if (willRetry) {
+                recordFinalMetrics = false;
+                meterRegistry.counter(METRIC_OPTIMISTIC_LOCK_RETRY, "service", "combat", "operation", "resolve_attack").increment();
+                log.debug("Optimistic lock conflict during resolveAttack (attempt {}), retrying", context.getRetryCount() + 1);
+            } else {
+                outcome = "conflict";
+            }
+            throw ex;
         } finally {
-            meterRegistry.counter(METRIC_ATTACK_COUNT, "outcome", outcome).increment();
-            sample.stop(meterRegistry.timer(METRIC_ATTACK_TIME, "outcome", outcome));
+            if (recordFinalMetrics) {
+                meterRegistry.counter(METRIC_ATTACK_COUNT, "outcome", outcome).increment();
+                sample.stop(meterRegistry.timer(METRIC_ATTACK_TIME, "outcome", outcome));
+            }
             restoreMdc("characterId", prevCharacterId);
             restoreMdc("targetId", prevTargetId);
             restoreMdc("weaponId", prevWeaponId);

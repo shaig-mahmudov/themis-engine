@@ -12,10 +12,20 @@ import com.themis.engine.domain.ResourceAlreadyExistsException;
 import com.themis.engine.domain.SpellcastingFeature;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.Weapon;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.persistence.OptimisticLockException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.retry.RetryContext;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.retry.annotation.Retryable;
+import org.springframework.retry.support.RetrySynchronizationManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +33,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Service that orchestrates state-changing character use cases.
@@ -31,29 +42,47 @@ import java.util.function.Consumer;
 @Transactional
 @Retryable(
     retryFor = {
-        org.springframework.dao.OptimisticLockingFailureException.class,
+        OptimisticLockingFailureException.class,
         ObjectOptimisticLockingFailureException.class,
         OptimisticLockException.class
     },
-    maxAttempts = 3,
+    maxAttempts = CharacterCommandService.MAX_RETRY_ATTEMPTS,
     backoff = @Backoff(delay = 50, maxDelay = 100, multiplier = 2.0)
 )
 public class CharacterCommandService {
 
+    public static final int MAX_RETRY_ATTEMPTS = 3;
+    public static final String METRIC_CHARACTER_OPERATION_COUNT = "themis.character.operation.count";
+    public static final String METRIC_CHARACTER_OPERATION_TIME = "themis.character.operation.time";
+    public static final String METRIC_OPTIMISTIC_LOCK_RETRY = "themis.optimistic_lock.retry.count";
+
+    private static final Logger log = LoggerFactory.getLogger(CharacterCommandService.class);
+
     private final CharacterStore characterStore;
+    private final MeterRegistry meterRegistry;
 
     public CharacterCommandService(CharacterStore characterStore) {
+        this(characterStore, new SimpleMeterRegistry());
+    }
+
+    @Autowired
+    public CharacterCommandService(CharacterStore characterStore, MeterRegistry meterRegistry) {
         this.characterStore = characterStore;
+        this.meterRegistry = meterRegistry != null ? meterRegistry : new SimpleMeterRegistry();
     }
 
     public Character createCharacter(Character character) {
         if (character == null) {
             throw new IllegalArgumentException("Character cannot be null");
         }
-        if (characterStore.existsById(character.getId())) {
-            throw new ResourceAlreadyExistsException("Character", character.getId());
-        }
-        return characterStore.save(character);
+        return executeObserved("create", character.getId(), () -> {
+            if (characterStore.existsById(character.getId())) {
+                throw new ResourceAlreadyExistsException("Character", character.getId());
+            }
+            Character saved = characterStore.save(character);
+            log.info("Created character: characterId={}, name={}, level={}", saved.getId(), saved.getName(), saved.getLevel());
+            return saved;
+        });
     }
 
     public boolean deleteCharacter(String id) {
@@ -64,12 +93,18 @@ public class CharacterCommandService {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("Character ID cannot be null or blank");
         }
-        Optional<Character> existing = characterStore.findFreshById(id);
-        if (existing.isEmpty()) {
-            return false;
-        }
-        verifyExpectedVersion(existing.get().getVersion(), expectedVersion);
-        return characterStore.deleteById(id);
+        return executeObserved("delete", id, () -> {
+            Optional<Character> existing = characterStore.findFreshById(id);
+            if (existing.isEmpty()) {
+                return false;
+            }
+            verifyExpectedVersion(existing.get().getVersion(), expectedVersion);
+            boolean deleted = characterStore.deleteById(id);
+            if (deleted) {
+                log.info("Deleted character: characterId={}", id);
+            }
+            return deleted;
+        });
     }
 
     public Optional<Character> equipItem(String id, EquippableItem item) {
@@ -80,7 +115,7 @@ public class CharacterCommandService {
         if (item == null) {
             throw new IllegalArgumentException("Item cannot be null");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.equip(item));
+        return mutateCharacter("equip_item", id, expectedVersion, c -> c.equip(item));
     }
 
     public Optional<Character> unequipItem(String id, String itemId) {
@@ -91,7 +126,7 @@ public class CharacterCommandService {
         if (itemId == null || itemId.isBlank()) {
             throw new IllegalArgumentException("Item ID cannot be null or blank");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.unequipItemById(itemId));
+        return mutateCharacter("unequip_item", id, expectedVersion, c -> c.unequipItemById(itemId));
     }
 
     public Optional<Character> equipWeapon(String id, Weapon weapon) {
@@ -102,7 +137,7 @@ public class CharacterCommandService {
         if (weapon == null) {
             throw new IllegalArgumentException("Weapon cannot be null");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.equipWeapon(weapon));
+        return mutateCharacter("equip_weapon", id, expectedVersion, c -> c.equipWeapon(weapon));
     }
 
     public Optional<Character> unequipWeapon(String id, String weaponId) {
@@ -113,7 +148,7 @@ public class CharacterCommandService {
         if (weaponId == null || weaponId.isBlank()) {
             throw new IllegalArgumentException("Weapon ID cannot be null or blank");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.unequipWeaponById(weaponId));
+        return mutateCharacter("unequip_weapon", id, expectedVersion, c -> c.unequipWeaponById(weaponId));
     }
 
     public Optional<Character> equipArmor(String id, Armor armor) {
@@ -124,7 +159,7 @@ public class CharacterCommandService {
         if (armor == null) {
             throw new IllegalArgumentException("Armor cannot be null");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.equipArmor(armor));
+        return mutateCharacter("equip_armor", id, expectedVersion, c -> c.equipArmor(armor));
     }
 
     public Optional<Character> unequipArmor(String id, String armorId) {
@@ -135,7 +170,7 @@ public class CharacterCommandService {
         if (armorId == null || armorId.isBlank()) {
             throw new IllegalArgumentException("Armor ID cannot be null or blank");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.unequipArmorById(armorId));
+        return mutateCharacter("unequip_armor", id, expectedVersion, c -> c.unequipArmorById(armorId));
     }
 
     public Optional<Character> removeCondition(String characterId, String conditionId) {
@@ -146,7 +181,7 @@ public class CharacterCommandService {
         if (conditionId == null || conditionId.isBlank()) {
             throw new IllegalArgumentException("conditionId cannot be null or blank");
         }
-        return mutateCharacter(characterId, expectedVersion, c -> c.removeConditionById(conditionId));
+        return mutateCharacter("remove_condition", characterId, expectedVersion, c -> c.removeConditionById(conditionId));
     }
 
     public Optional<Character> applyCondition(String id, Condition condition) {
@@ -157,7 +192,7 @@ public class CharacterCommandService {
         if (condition == null) {
             throw new IllegalArgumentException("Condition cannot be null");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.applyCondition(condition));
+        return mutateCharacter("apply_condition", id, expectedVersion, c -> c.applyCondition(condition));
     }
 
     public Optional<Character> restCharacter(String id) {
@@ -165,7 +200,7 @@ public class CharacterCommandService {
     }
 
     public Optional<Character> restCharacter(String id, Long expectedVersion) {
-        return mutateCharacter(id, expectedVersion, Character::rest);
+        return mutateCharacter("rest", id, expectedVersion, Character::rest);
     }
 
     public Optional<Character> damageCharacter(String id, int amount) {
@@ -176,7 +211,7 @@ public class CharacterCommandService {
         if (amount < 0) {
             throw new IllegalArgumentException("Damage amount cannot be negative");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.damage(amount));
+        return mutateCharacter("damage", id, expectedVersion, c -> c.damage(amount));
     }
 
     public Optional<Character> healCharacter(String id, int amount) {
@@ -187,7 +222,7 @@ public class CharacterCommandService {
         if (amount < 0) {
             throw new IllegalArgumentException("Healing amount cannot be negative");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.heal(amount));
+        return mutateCharacter("heal", id, expectedVersion, c -> c.heal(amount));
     }
 
     public Optional<Character> startTurn(String id) {
@@ -195,7 +230,7 @@ public class CharacterCommandService {
     }
 
     public Optional<Character> startTurn(String id, Long expectedVersion) {
-        return mutateCharacter(id, expectedVersion, Character::startTurn);
+        return mutateCharacter("start_turn", id, expectedVersion, Character::startTurn);
     }
 
     public Optional<Character> consumeAction(String id, ActionType actionType) {
@@ -206,7 +241,7 @@ public class CharacterCommandService {
         if (actionType == null) {
             throw new IllegalArgumentException("Action type cannot be null");
         }
-        return mutateCharacter(id, expectedVersion, c -> c.consumeAction(actionType));
+        return mutateCharacter("consume_action", id, expectedVersion, c -> c.consumeAction(actionType));
     }
 
     public Optional<Character> configureSpellcasting(ConfigureSpellcastingCommand command) {
@@ -227,7 +262,7 @@ public class CharacterCommandService {
         if (maxSlots == null || maxSlots.size() != 10) {
             throw new IllegalArgumentException("Max slots must have exactly 10 elements");
         }
-        return mutateCharacter(id, expectedVersion, c -> {
+        return mutateCharacter("configure_spellcasting", id, expectedVersion, c -> {
             SpellcastingFeature spellcastingFeature = new SpellcastingFeature(casterLevel, castingAttribute);
             for (int i = 0; i <= 9; i++) {
                 spellcastingFeature.setMaxSlots(i, maxSlots.get(i));
@@ -242,20 +277,75 @@ public class CharacterCommandService {
     }
 
     public Optional<Character> consumeSpellSlot(String id, int spellLevel, Long expectedVersion) {
-        return mutateCharacter(id, expectedVersion, c -> c.consumeSpellSlot(spellLevel));
+        return mutateCharacter("consume_spell_slot", id, expectedVersion, c -> c.consumeSpellSlot(spellLevel));
     }
 
-    private Optional<Character> mutateCharacter(String id, Long expectedVersion, Consumer<Character> mutator) {
-        return characterStore.findFreshById(id).map(c -> {
+    private Optional<Character> mutateCharacter(
+        String operation,
+        String id,
+        Long expectedVersion,
+        Consumer<Character> mutator
+    ) {
+        return executeObserved(operation, id, () -> characterStore.findFreshById(id).map(c -> {
             verifyExpectedVersion(c.getVersion(), expectedVersion);
             mutator.accept(c);
-            return characterStore.save(c);
-        });
+            Character saved = characterStore.save(c);
+            log.info("Updated character: operation={}, characterId={}, version={}", operation, saved.getId(), saved.getVersion());
+            return saved;
+        }));
+    }
+
+    private <T> T executeObserved(String operation, String characterId, Supplier<T> action) {
+        Timer.Sample sample = Timer.start(meterRegistry);
+        String outcome = "error";
+        boolean recordFinalMetrics = true;
+
+        String prevCharacterId = MDC.get("characterId");
+        if (characterId != null && !characterId.isBlank()) {
+            MDC.put("characterId", characterId);
+        }
+
+        RetryContext context = RetrySynchronizationManager.getContext();
+        try {
+            T result = action.get();
+            if (result instanceof Optional<?> opt) {
+                outcome = opt.isPresent() ? "success" : "not_found";
+            } else if (result instanceof Boolean bool) {
+                outcome = bool ? "success" : "not_found";
+            } else {
+                outcome = "success";
+            }
+            return result;
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            boolean willRetry = context != null && (context.getRetryCount() + 1) < MAX_RETRY_ATTEMPTS;
+            if (willRetry) {
+                recordFinalMetrics = false;
+                meterRegistry.counter(METRIC_OPTIMISTIC_LOCK_RETRY, "service", "character", "operation", operation).increment();
+                log.debug("Optimistic lock conflict during character {} (attempt {}), retrying", operation, context.getRetryCount() + 1);
+            } else {
+                outcome = "conflict";
+            }
+            throw ex;
+        } finally {
+            if (recordFinalMetrics) {
+                meterRegistry.counter(METRIC_CHARACTER_OPERATION_COUNT, "operation", operation, "outcome", outcome).increment();
+                sample.stop(meterRegistry.timer(METRIC_CHARACTER_OPERATION_TIME, "operation", operation, "outcome", outcome));
+            }
+            restoreMdc("characterId", prevCharacterId);
+        }
     }
 
     private static void verifyExpectedVersion(Long currentVersion, Long expectedVersion) {
         if (expectedVersion != null && !Objects.equals(expectedVersion, currentVersion)) {
             throw new PreconditionFailedException(expectedVersion, currentVersion);
+        }
+    }
+
+    private static void restoreMdc(String key, String previousValue) {
+        if (previousValue == null) {
+            MDC.remove(key);
+        } else {
+            MDC.put(key, previousValue);
         }
     }
 }

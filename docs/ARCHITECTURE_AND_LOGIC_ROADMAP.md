@@ -48,7 +48,7 @@ Eliminate the highest-risk data consistency and deployment problems before chang
 - Translate optimistic-lock failures into HTTP `409 Conflict` responses. ✅
 - Consider exposing versions as response fields or ETags so clients can perform conditional mutations. ✅ (`ETag` response headers and `If-Match` `412 Precondition Failed` implemented)
 - Set `spring.jpa.open-in-view=false` and ensure all required aggregate data is loaded inside transactions. ✅ (`open-in-view: false`, `LAZY + SUBSELECT` collections, `findFreshById` on write paths)
-- Make production API keys and database credentials mandatory instead of relying on known defaults. ⚠️ partial (CORS allowlist is now mandatory; API key/DB password have no fallback in production `application.yaml`, while `docker-compose.override.yml` + `.env.example` enforce explicit environment variables)
+- Make production API keys and database credentials mandatory instead of relying on known defaults. ✅ (`application.yaml` has no fallbacks for `SPRING_DATASOURCE_PASSWORD`, `THEMIS_API_KEY`, or `THEMIS_CORS_ALLOWED_ORIGINS`; `ApiKeyAuthFilter` and `SecurityConfiguration` fail startup if missing/blank; `docker-compose.override.yml` + `.env.example` enforce explicit `.env` secrets, while test and standalone `docker-compose.yml` keep dev defaults)
 - Restrict CORS through environment-specific origin allowlists. ✅
 - Define an explicit actuator exposure and authentication policy. ✅ (`/actuator/health` and `/error` are public; `/actuator/prometheus` requires `X-API-KEY`)
 - Trust `X-Forwarded-For` only when the application is behind configured trusted proxies. ✅ (opt-in via `themis.rate-limit.trust-forwarded-headers=false` default, selecting right-hand trusted hop via `themis.rate-limit.trusted-proxy-hops`)
@@ -58,9 +58,9 @@ Eliminate the highest-risk data consistency and deployment problems before chang
 ### Logic work
 
 - Verify that every state-changing use case has one clear transaction boundary. ✅ (application services carry `@Transactional`)
-- Define conflict behavior for simultaneous attacks, turn advancement, slot consumption, and condition expiration. ⚠️ (optimistic locking handles general conflicts via `409`; specific conflict semantics are not separately documented)
-- Validate duplicate participant, equipment, condition, and client-supplied character-ID behavior. ❌ (not explicitly defined)
-- Document whether retries are safe for every mutating endpoint. ⚠️ (CharacterCommandService and CombatCommandService implement optimistic-lock retry with up to 3 attempts, 50-100ms exponential backoff (multiplier 2.0), and replay of combat random rolls; retry applies only to optimistic-lock exceptions; endpoint-level idempotency and retry safety remain undocumented)
+- Define conflict behavior for simultaneous attacks, turn advancement, slot consumption, and condition expiration. ✅ (optimistic locking + `ETag`/`If-Match` `412` + `409 Conflict` documented in [API Reference](API_REFERENCE.md) and [ADR-004](ADR/ADR-004-optimistic-locking-and-etag-preconditions.md))
+- Validate duplicate participant, equipment, condition, and client-supplied character-ID behavior. ✅ (`409` on duplicate character ID, `400` on duplicate participant `combatantId`, idempotent replacement on duplicate equipment/condition ID; documented in [API Reference](API_REFERENCE.md) and [Rules Engine Guide](RULES_ENGINE.md))
+- Document whether retries are safe for every mutating endpoint. ✅ (`CharacterCommandService`, `CombatCommandService`, and `EncounterCommandService` implement optimistic-lock retry with up to 3 attempts, 50-100ms exponential backoff with multiplier 2.0, and deterministic `ReplayingRandom` roll replay; endpoint-level client retry safety is documented in [API Reference](API_REFERENCE.md), while HTTP idempotency keys remain a Phase 5/6 item)
 
 ### Testing work
 
@@ -76,13 +76,13 @@ Eliminate the highest-risk data consistency and deployment problems before chang
 - HTTP 409 conflict contract. ✅
 - Production-safe configuration defaults. ✅
 - PostgreSQL-backed integration suite in CI. ✅
-- Documented retry and conflict behavior. ❌
+- Documented retry and conflict behavior. ✅ (see [API Reference](API_REFERENCE.md) and [ADR-004](ADR/ADR-004-optimistic-locking-and-etag-preconditions.md))
 
 ### Completion criteria
 
 - Two concurrent writes cannot silently overwrite one another. ✅
 - CI validates all Flyway migrations and repository adapters against PostgreSQL. ✅
-- The application refuses to start in a production profile without required secrets. ⚠️ (CORS allowlist is enforced; API key/database secrets still fall back to defaults but .env.example documents the expected variables)
+- The application refuses to start in a production profile without required secrets. ✅ (`application.yaml` omits defaults for `SPRING_DATASOURCE_PASSWORD`, `THEMIS_API_KEY`, and `THEMIS_CORS_ALLOWED_ORIGINS`; startup checks fail on blank API key or empty/wildcard CORS)
 - Public error responses do not contain stack traces, SQL, or internal exception details. ✅
 
 ---
@@ -106,7 +106,7 @@ Turn the current hexagonal-inspired structure into an explicit architecture that
   - `ApplyConditionCommand` ❌ (not implemented as a command record)
   - `ConfigureSpellcastingCommand` ✅
 - Keep `CharacterStore` and `EncounterStore` as outbound ports. ✅
-- Add architecture tests, such as ArchUnit rules, to prevent API and domain code from importing infrastructure packages. ✅ (27 ArchUnit tests)
+- Add architecture tests, such as ArchUnit rules, to prevent API and domain code from importing infrastructure packages. ✅ (28 ArchUnit tests)
 
 ### Suggested package direction
 
@@ -133,7 +133,7 @@ The current feature-subpackage structure under `api/` and `application/` follows
 ### Testing work
 
 - Ensure core rule and aggregate tests run as plain JUnit tests without a Spring context. ✅ (domain tests need no Spring boot)
-- Add architecture tests for dependency direction. ✅ (ArchitectureTest with 27 rules)
+- Add architecture tests for dependency direction. ✅ (ArchitectureTest with 28 rules)
 - Preserve controller and adapter integration tests at the application boundary. ✅
 
 ### Deliverables
@@ -454,17 +454,17 @@ If events must be delivered to external systems reliably, introduce a transactio
 
 ### Deliverables
 
-- Published OpenAPI contract.
-- Stable error, versioning, idempotency, and concurrency conventions.
-- Domain-event-driven real-time updates.
-- Production metrics, correlation, and cache policy.
+- Published OpenAPI contract. ✅ (`/v3/api-docs` and `/swagger-ui.html` + [API Reference](API_REFERENCE.md))
+- Stable error, versioning, idempotency, and concurrency conventions. ⚠️ (error contracts and `ETag`/`If-Match` concurrency conventions are published in [API Reference](API_REFERENCE.md); API versioning policy and HTTP idempotency keys remain backlog)
+- Domain-event-driven real-time updates. ❌
+- Production metrics, correlation, and cache policy. ✅ (documented in [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md) and [ADR-005](ADR/ADR-005-snapshot-redis-caching-and-rollback-eviction.md))
 
 ### Completion criteria
 
-- Consumers can integrate without reading Java source code.
-- Real-time messages are projections of committed state.
-- Redis failure behavior is tested and documented.
-- Operational dashboards expose conflicts, latency, failures, and rule-engine health.
+- Consumers can integrate without reading Java source code. ✅ (OpenAPI + [API Reference](API_REFERENCE.md))
+- Real-time messages are projections of committed state. ❌
+- Redis failure behavior is tested and documented. ✅ (documented in [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md); rate limiter fallback verified in `RateLimitBackendTest` and live Redis verified in `RedisIntegrationTest`)
+- Operational dashboards expose conflicts, latency, failures, and rule-engine health. ⚠️ (Prometheus metrics exposed at `/actuator/prometheus`; Grafana dashboards/alerts remain operational backlog)
 
 ---
 
@@ -517,23 +517,27 @@ Every phase should satisfy these gates before it is considered complete:
 
 ## Recommended first implementation backlog
 
-The first practical batch was delivered across Phases 9 and 10 of the implementation walkthrough, which map to Roadmap Phase 1 and Phase 2 respectively.
+The initial foundational batch was delivered across Phases 9–13 of the implementation walkthrough, completing Roadmap Phase 1 (except migration data tests) and Phase 2 (core architecture and ArchUnit boundaries), plus major Phase 6 items (OpenAPI, `ETag`/`If-Match`, symmetric deletes, Micrometer Prometheus metrics, structured JSON/MDC logging, and snapshot Redis caching).
 
-Phase 9 introduced optimistic-lock retry for CharacterCommandService and CombatCommandService with up to 3 attempts, 50-100ms exponential backoff (multiplier 2.0), retrying on optimistic-lock exceptions (OptimisticLockingFailureException, ObjectOptimisticLockingFailureException, OptimisticLockException). CombatCommandService replays random combat rolls across retries to preserve deterministic outcomes; final conflicts return HTTP 409. Endpoint-level idempotency requirements remain undocumented.
+Remaining items from those earlier phases:
 
-Remaining items from those phases:
-
-1. Make API key and database credentials mandatory at startup with a hard failure if missing (API key is validated as non-blank at filter initialization; database password has no fallback in production application.yaml but test/docker-compose defaults remain).
-2. Document retry safety and conflict semantics for every mutating endpoint (optimistic-lock retry exists for application services but endpoint-level idempotency contracts are undocumented).
-3. Add migration tests for existing character and encounter data.
-4. Resolve the Windows Maven wrapper bootstrap path issue.
-5. Define duplicate participant, equipment, condition, and client-supplied character-ID behavior.
+1. Add migration tests for existing character and encounter data.
+2. Verify/resolve the Windows Maven wrapper bootstrap path consistently across local developer machines.
+3. Add HTTP idempotency keys for non-idempotent mutating endpoints (`POST /api/combat/attack`, `damage`, `next-turn`) and define an API versioning policy.
+4. Add list/search endpoints with pagination and encounter participant removal.
 
 ## Related documentation
 
-- [Project Report](PROJECT_REPORT.md) (refreshed 2026-08-03)
-- [Implementation Walkthrough](../Walkthrough.md) (refreshed 2026-08-03, now covering Phases 9 and 10)
+- [README](../README.md) (refreshed 2026-12-11)
+- [API Reference](API_REFERENCE.md) (created 2026-12-11)
+- [Rules Engine Guide](RULES_ENGINE.md) (created 2026-12-11)
+- [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md) (created 2026-12-11)
+- [Development & Testing](DEVELOPMENT_AND_TESTING.md) (created 2026-12-11)
+- [Project Report](PROJECT_REPORT.md) (refreshed 2026-12-11)
+- [Implementation Walkthrough](../Walkthrough.md) (refreshed 2026-12-11, covering Phases 1–13)
 - [Architecture Decision Index](ADR/DECISIONS.md)
 - [ADR-001: Modifier Source Representation](ADR/ADR-001-modifier-source-representation.md)
 - [ADR-002: Armor Class Max Dexterity Bonus Capping](ADR/ADR-002-armor-class-max-dexterity-bonus-capping.md)
 - [ADR-003: Hit Points Tracking Structure](ADR/ADR-003-hit-points-tracking-structure.md)
+- [ADR-004: Optimistic Locking, Retries, and ETag Preconditions](ADR/ADR-004-optimistic-locking-and-etag-preconditions.md)
+- [ADR-005: Deterministic Snapshot Redis Caching and Rollback Eviction](ADR/ADR-005-snapshot-redis-caching-and-rollback-eviction.md)

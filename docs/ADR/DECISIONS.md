@@ -9,6 +9,8 @@ This directory contains the architecture decisions for Themis Engine. Each decis
 | [ADR-001](ADR-001-modifier-source-representation.md) | Modifier Source Representation | Resolved (Completed) |
 | [ADR-002](ADR-002-armor-class-max-dexterity-bonus-capping.md) | Armor Class Max Dexterity Bonus Capping | Resolved (Completed) |
 | [ADR-003](ADR-003-hit-points-tracking-structure.md) | Hit Points Tracking Structure | Accepted |
+| [ADR-004](ADR-004-optimistic-locking-and-etag-preconditions.md) | Optimistic Locking, Retries, and ETag Preconditions | Accepted |
+| [ADR-005](ADR-005-snapshot-redis-caching-and-rollback-eviction.md) | Deterministic Snapshot Redis Caching and Rollback Eviction | Accepted |
 
 ## Conventions
 

@@ -1,0 +1,448 @@
+# Themis Engine API Reference
+
+**Application Version:** `0.0.1-SNAPSHOT`  
+**Last Updated:** 2026-12-11
+
+This document describes the complete HTTP contract exposed by Themis Engine across its **29 REST endpoints** (`21` Character, `1` Combat, `7` Encounter) plus operational and OpenAPI routes.
+
+---
+
+## 1. Base URL, Media Types & OpenAPI
+
+- **Default Base URL:** `http://localhost:8080`
+- **Content Type:** `application/json` for all request and response bodies.
+- **OpenAPI 3 / Swagger UI:**
+  - OpenAPI JSON specification: `GET /v3/api-docs`
+  - Interactive Swagger UI: `GET /swagger-ui.html`
+  - Configured by [`OpenApiConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/config/OpenApiConfiguration.java) with the `ApiKeyAuth` (`X-API-KEY`) security scheme. Enabled by default (`THEMIS_OPENAPI_ENABLED=true`).
+
+---
+
+## 2. Authentication, CORS & Rate Limiting
+
+### Authentication (`X-API-KEY`)
+All `/api/**` endpoints and `/actuator/prometheus` require the `X-API-KEY` HTTP header, validated in [`ApiKeyAuthFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/ApiKeyAuthFilter.java) using constant-time byte comparison (`MessageDigest.isEqual`).
+
+| Route Pattern | Access Policy |
+| --- | --- |
+| `/actuator/health`, `/actuator/health/**`, `/error` | Always public (`permitAll`) |
+| `/v3/api-docs`, `/v3/api-docs/**`, `/swagger-ui.html`, `/swagger-ui/**` | Public when `THEMIS_OPENAPI_ENABLED=true`; requires `X-API-KEY` when `false` |
+| `/api/**`, `/actuator/prometheus`, all other routes | Requires valid `X-API-KEY` header (`401 Unauthorized` if missing or invalid) |
+
+### CORS Policy
+Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/security/SecurityConfiguration.java):
+- **Allowed Origins:** Explicit non-empty allowlist from `THEMIS_CORS_ALLOWED_ORIGINS` (startup fails if blank or `*`).
+- **Allowed Methods:** `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+- **Allowed Headers:** `Content-Type`, `X-API-KEY`, `If-Match`.
+- **Exposed Headers:** `ETag`, `X-RateLimit-Remaining`.
+- **Credentials:** Disabled (`allowCredentials = false`), `maxAge = 3600` seconds.
+
+### Rate Limiting
+[`RateLimitFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/RateLimitFilter.java) applies a per-client-IP limit of **100 requests per minute** on `/api/**` routes:
+- Every `/api/**` response includes `X-RateLimit-Remaining: <remainingTokens>`.
+- Exceeding the limit returns `429 Too Many Requests` with `Retry-After: <seconds>` and a JSON error body.
+
+---
+
+## 3. Optimistic Concurrency (`ETag` / `If-Match`), Retries & Duplicate Rules
+
+### `ETag` and `If-Match` Preconditions
+- **Responses:** Character and Encounter endpoints that return a resource body (`200 OK` or `201 Created`) emit a strong `ETag` header containing the aggregate's numeric version (e.g., `ETag: "0"`), matching the `version` field in the JSON body.
+- **Conditional Mutations:** All mutating Character and Encounter endpoints (including `DELETE /api/characters/{id}` and `DELETE /api/encounters/{id}`, excluding `POST /api/characters` and `POST /api/encounters`) accept an optional `If-Match` request header parsed by [`IfMatchHeaderParser.java`](../src/main/java/com/themis/engine/api/common/IfMatchHeaderParser.java):
+  - Accepted formats: `"2"`, `W/"2"`, `2`, or `*` (treated as unconditional).
+  - Negative or non-numeric values return `400 Bad Request`.
+  - If the header specifies a version that does not match the current database version, the request fails immediately with `412 Precondition Failed`.
+- **Combat endpoint note:** `POST /api/combat/attack` does **not** emit an `ETag` header and does **not** accept `If-Match`.
+
+### Server-Side Retries & Client Retry / Idempotency Semantics
+All three application command services (`CharacterCommandService`, `CombatCommandService`, `EncounterCommandService`) use `@Retryable` for transient JPA optimistic-locking failures (`OptimisticLockingFailureException`, `ObjectOptimisticLockingFailureException`, `OptimisticLockException`):
+- **Retry Policy:** Up to **3 attempts** with exponential backoff (`50ms` initial delay, `100ms` max delay, `2.0x` multiplier).
+- **Combat Determinism:** `CombatCommandService` records generated random rolls in the Spring `RetryContext` (`ReplayingRandom`) and replays them on retry so a conflicted attack produces the same roll sequence instead of rerolling.
+- **Exhausted Retries:** Returns `409 Conflict` (`"The resource was modified by another request. Reload the latest state and retry."`).
+
+**Client retry safety by operation category:**
+
+| Operation Category | Safe to Retry Automatically? | Notes |
+| --- | --- | --- |
+| `GET /api/characters/{id}`, `GET /api/encounters/{id}` | Yes | Read-only, cached in Redis. |
+| Upsert-by-ID (`equip-item`, `equip-weapon`, `equip-armor`, `apply-condition`, `configureSpellcasting`) | Yes (with `If-Match`) | Re-applying the same ID replaces the existing entry rather than duplicating it. |
+| Removal / Deletion (`unequip-*`, `DELETE .../items\|weapons\|armors\|conditions`, `DELETE /characters/{id}`, `DELETE /encounters/{id}`) | Yes (with `If-Match` or expecting `404` on already-deleted aggregates) | Unequipping/removing a missing sub-item ID is a no-op; deleting a missing aggregate returns `404`. |
+| State-advancing mutations (`damage`, `heal`, `consume-action`, `consume-slot`, `start-turn`, `rest`, `POST /api/encounters/{id}/next-turn`, `POST /api/combat/attack`) | **No** (unless guarded by `If-Match` where supported) | Retrying without `If-Match` after an ambiguous network failure can apply damage, advance turns, or consume slots/actions twice. `POST /api/combat/attack` has no `If-Match` or idempotency-key support yet. |
+
+### Duplicate ID Behavior
+- **`POST /api/characters`:** Creating a character with an existing `id` returns `409 Conflict` (`ResourceAlreadyExistsException`).
+- **`POST /api/encounters/{id}/participants`:** Adding a participant with a `combatantId` already present in the encounter returns `400 Bad Request` (`IllegalArgumentException`).
+- **Equipment & Conditions:** Equipping an item/weapon/armor or applying a condition whose `id` already exists on the character replaces the prior entry and updates its modifiers cleanly.
+
+---
+
+## 4. Endpoint Inventory
+
+### 4.1 Characters (`/api/characters`) — 21 Endpoints
+
+All character endpoints are implemented in [`CharacterController.java`](../src/main/java/com/themis/engine/api/character/CharacterController.java). Responses return [`CharacterResponse`](../src/main/java/com/themis/engine/api/character/response/CharacterResponse.java) (plus `ETag`) unless noted otherwise.
+
+| Method | Path | Query Params / Body | `If-Match` | Success Status | Key Error Statuses |
+| --- | --- | --- | --- | --- | --- |
+| `POST` | `/api/characters` | Body: `CreateCharacterRequest` | No | `201 Created` | `400`, `409` (duplicate ID) |
+| `GET` | `/api/characters/{id}` | — | No | `200 OK` | `400`, `404` |
+| `DELETE` | `/api/characters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/equip-item` | Body: `EquipItemRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/unequip-item` | Query: `itemId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `DELETE` | `/api/characters/{id}/items/{itemId}` | Path: `itemId` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/equip-weapon` | Body: `EquipWeaponRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/unequip-weapon` | Query: `weaponId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `DELETE` | `/api/characters/{id}/weapons/{weaponId}` | Path: `weaponId` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/equip-armor` | Body: `EquipArmorRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/unequip-armor` | Query: `armorId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `DELETE` | `/api/characters/{id}/armors/{armorId}` | Path: `armorId` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/apply-condition` | Body: `ApplyConditionRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `DELETE` | `/api/characters/{id}/conditions/{conditionId}` | Path: `conditionId` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/rest` | — | Optional | `200 OK` | `400` (if dead), `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/damage` | Query: `amount` (`>= 0`) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/heal` | Query: `amount` (`>= 0`) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/start-turn` | — | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/consume-action` | Query: `type` (`ActionType`) | Optional | `200 OK` | `400` (`ActionNotAvailableException` or unconscious/dead), `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/spellcasting` | Body: `ConfigureSpellcastingRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/spellcasting/consume-slot` | Query: `spellLevel` (`0`–`9`) | Optional | `200 OK` | `400` (no feature / no slots / unconscious/dead), `404`, `409`, `412` |
+
+### 4.2 Combat (`/api/combat`) — 1 Endpoint
+
+Implemented in [`CombatController.java`](../src/main/java/com/themis/engine/api/combat/CombatController.java).
+
+| Method | Path | Body | `If-Match` | Success Status | Key Error Statuses |
+| --- | --- | --- | --- | --- | --- |
+| `POST` | `/api/combat/attack` | `ResolveAttackRequest` | No | `200 OK` (`AttackResponse`) | `400` (validation, weapon not equipped, unconscious/dead, standard action unavailable), `404` (attacker or target missing), `409` |
+
+### 4.3 Encounters (`/api/encounters`) — 7 Endpoints
+
+Implemented in [`EncounterController.java`](../src/main/java/com/themis/engine/api/encounter/EncounterController.java). Encounter IDs are server-generated UUIDs. Responses return [`EncounterResponse`](../src/main/java/com/themis/engine/api/encounter/response/EncounterResponse.java) (plus `ETag`) unless noted otherwise.
+
+| Method | Path | Body | `If-Match` | Success Status | Key Error Statuses |
+| --- | --- | --- | --- | --- | --- |
+| `POST` | `/api/encounters` | `CreateEncounterRequest` | No | `201 Created` | `400` |
+| `GET` | `/api/encounters/{id}` | — | No | `200 OK` | `400`, `404` |
+| `DELETE` | `/api/encounters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409`, `412` |
+| `POST` | `/api/encounters/{id}/participants` | `AddParticipantRequest` | Optional | `200 OK` | `400` (not `PENDING`, duplicate `combatantId`, missing non-character `name`), `404` (encounter or `CHARACTER` missing), `409`, `412` |
+| `POST` | `/api/encounters/{id}/start` | Optional `StartEncounterRequest` | Optional | `200 OK` | `400` (not `PENDING`, empty participants, invalid manual roll), `404`, `409`, `412` |
+| `POST` | `/api/encounters/{id}/next-turn` | — | Optional | `200 OK` | `400` (not `ACTIVE`), `404`, `409`, `412` |
+| `POST` | `/api/encounters/{id}/end` | — | Optional | `200 OK` | `400` (already `COMPLETED`), `404`, `409`, `412` |
+
+---
+
+## 5. Request & Response Contracts
+
+### Shared Modifier Schema (`ModifierDto` & `ModifierSourceDto`)
+
+All equipment, weapon, armor, and condition `modifiers` maps use `Map<StatType, List<ModifierDto>>`.
+
+```json
+{
+  "ARMOR_CLASS": [
+    {
+      "value": 2,
+      "type": "DEFLECTION",
+      "source": {
+        "id": "ring-prot-2",
+        "name": "Ring of Protection +2",
+        "type": "ITEM"
+      }
+    }
+  ]
+}
+```
+
+Constraints:
+- `ModifierDto`: `value` (`int`), `type` (`@NotNull ModifierType`), `source` (`@NotNull @Valid ModifierSourceDto`).
+- `ModifierSourceDto`: `id` (`@NotBlank`), `name` (`@NotBlank`), `type` (`@NotNull SourceType`).
+
+### Character Requests
+
+#### `CreateCharacterRequest`
+```json
+{
+  "id": "valeros-1",
+  "name": "Valeros",
+  "level": 3,
+  "baseStr": 16,
+  "baseDex": 14,
+  "baseCon": 14,
+  "baseInt": 10,
+  "baseWis": 10,
+  "baseCha": 10,
+  "baseHitPoints": 24,
+  "baseAttackBonus": 3,
+  "baseFortitude": 3,
+  "baseReflex": 1,
+  "baseWill": 1
+}
+```
+Validation: `id`, `name` `@NotBlank`; `level`, `baseStr`–`baseCha`, `baseHitPoints` `@Min(1)`; `baseAttackBonus`, `baseFortitude`, `baseReflex`, `baseWill` `@Min(0)`.
+
+#### `EquipItemRequest`
+```json
+{
+  "id": "belt-str-2",
+  "name": "Belt of Giant Strength +2",
+  "modifiers": {
+    "STRENGTH": [
+      {
+        "value": 2,
+        "type": "ENHANCEMENT",
+        "source": { "id": "belt-str-2", "name": "Belt of Giant Strength +2", "type": "ITEM" }
+      }
+    ]
+  }
+}
+```
+Validation: `id`, `name` `@NotBlank`; `modifiers` entries validate non-null `StatType`, non-null list, and non-null `@Valid ModifierDto` elements (top-level `modifiers` map may be null or empty).
+
+#### `EquipWeaponRequest`
+```json
+{
+  "id": "longsword-1",
+  "name": "Flaming Longsword +1",
+  "type": "MELEE",
+  "modifiers": {
+    "ATTACK_ROLL": [
+      {
+        "value": 1,
+        "type": "ENHANCEMENT",
+        "source": { "id": "longsword-1", "name": "Flaming Longsword +1", "type": "ITEM" }
+      }
+    ],
+    "DAMAGE_ROLL": [
+      {
+        "value": 1,
+        "type": "ENHANCEMENT",
+        "source": { "id": "longsword-1", "name": "Flaming Longsword +1", "type": "ITEM" }
+      }
+    ]
+  },
+  "damageRoll": "1d8",
+  "criticalThreatMin": 19,
+  "criticalMultiplier": 2
+}
+```
+Validation: `id`, `name` `@NotBlank`; `type` `@NotNull WeaponType` (`MELEE`, `RANGED`, `FINESSE`); `damageRoll` `@NotBlank` matching `^\s*(?:[1-9]\d*)?\s*d\s*[1-9]\d*(?:\s*[+-]\s*\d+)?\s*$`; `criticalThreatMin` `15`–`20`; `criticalMultiplier` `>= 2`.
+
+#### `EquipArmorRequest`
+```json
+{
+  "id": "chain-shirt",
+  "name": "Chain Shirt",
+  "modifiers": {
+    "ARMOR_CLASS": [
+      {
+        "value": 4,
+        "type": "ARMOR",
+        "source": { "id": "chain-shirt", "name": "Chain Shirt", "type": "ITEM" }
+      }
+    ]
+  },
+  "maxDexterityBonus": 4
+}
+```
+Validation: `id`, `name` `@NotBlank`; `maxDexterityBonus` nullable (`>= 0` when provided).
+
+#### `ApplyConditionRequest`
+```json
+{
+  "id": "shaken-1",
+  "name": "Shaken",
+  "modifiers": {
+    "ATTACK_ROLL": [
+      {
+        "value": -2,
+        "type": "UNTYPED",
+        "source": { "id": "shaken-1", "name": "Shaken", "type": "CONDITION" }
+      }
+    ]
+  },
+  "durationRounds": 3,
+  "stackingGroup": "fear"
+}
+```
+Validation: `id`, `name` `@NotBlank`; `durationRounds` nullable (`>= 1` when provided); `stackingGroup` optional. Note: the domain `Condition` record normalizes modifier sources to `SourceType.CONDITION` using `stackingGroup` (if non-blank) or `id`/`name`.
+
+#### `ConfigureSpellcastingRequest`
+```json
+{
+  "casterLevel": 5,
+  "castingAttribute": "INTELLIGENCE",
+  "maxSlots": [4, 3, 2, 1, 0, 0, 0, 0, 0, 0]
+}
+```
+Validation: `casterLevel >= 1`; `castingAttribute` `@NotBlank` (parsed case-insensitively to a core ability `StatType`); `maxSlots` `@NotNull @Size(min = 10, max = 10)` with non-null entries `>= 0` (levels `0` through `9`).
+
+### Character Response (`CharacterResponse`)
+
+```json
+{
+  "id": "valeros-1",
+  "name": "Valeros",
+  "level": 3,
+  "version": 1,
+  "attributes": {
+    "STRENGTH": { "score": 16, "modifier": 3 },
+    "DEXTERITY": { "score": 14, "modifier": 2 },
+    "CONSTITUTION": { "score": 14, "modifier": 2 },
+    "INTELLIGENCE": { "score": 10, "modifier": 0 },
+    "WISDOM": { "score": 10, "modifier": 0 },
+    "CHARISMA": { "score": 10, "modifier": 0 }
+  },
+  "armorClass": 16,
+  "baseAttackBonus": 3,
+  "maxHitPoints": 30,
+  "currentHitPoints": 30,
+  "currentDamage": 0,
+  "fortitudeSave": 5,
+  "reflexSave": 3,
+  "willSave": 1,
+  "equippedItems": [],
+  "equippedWeapons": [],
+  "equippedArmors": [],
+  "activeConditions": [],
+  "spellcasting": null,
+  "turnState": {
+    "standardUsed": false,
+    "moveUsed": false,
+    "swiftUsed": false
+  },
+  "isConscious": true,
+  "isDead": false
+}
+```
+When `spellcasting` is configured, it contains `{ "casterLevel": 5, "castingAttribute": "INTELLIGENCE", "maxSlots": [...], "remainingSlots": [...], "spellSaveDcs": [...] }` (length-10 arrays indexed `0`–`9`).
+
+### Combat Request & Response
+
+#### `ResolveAttackRequest`
+```json
+{
+  "attackerId": "valeros-1",
+  "targetId": "goblin-1",
+  "weaponId": "longsword-1",
+  "d20Roll": 19
+}
+```
+Validation: `attackerId`, `targetId`, `weaponId` `@NotBlank`; `d20Roll` optional (`1`–`20`; when omitted, the server rolls `1d20` using `RandomGenerator`).
+
+#### `AttackResponse`
+```json
+{
+  "isHit": true,
+  "isCritical": false,
+  "attackRoll": 26,
+  "confirmationRoll": 15,
+  "damageDealt": 8,
+  "description": "Valeros hit Goblin with a roll of 19 (total 26 vs AC 15) for 8 damage."
+}
+```
+
+### Encounter Requests & Response
+
+#### `CreateEncounterRequest`
+```json
+{
+  "name": "Goblin Ambush"
+}
+```
+
+#### `AddParticipantRequest`
+```json
+{
+  "combatantId": "valeros-1",
+  "combatantType": "CHARACTER",
+  "name": "Ignored for CHARACTER",
+  "dexterityModifier": null
+}
+```
+- For `CHARACTER`: `name` and `dexterityModifier` are looked up from `CharacterStore` (missing character returns `404`).
+- For `LAIR_ACTION` or `ENVIRONMENT`: `name` must be non-blank (`400` otherwise); `dexterityModifier` defaults to `0` if `null`.
+
+#### `StartEncounterRequest` (Body Optional)
+```json
+{
+  "manualRolls": {
+    "valeros-1": 18,
+    "lair-trap": 10
+  }
+}
+```
+Validation: map keys `@NotBlank`, values `@NotNull @Min(1) @Max(20)`. Participants omitted from `manualRolls` roll `1d20` automatically.
+
+#### `EncounterResponse`
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "version": 2,
+  "name": "Goblin Ambush",
+  "status": "ACTIVE",
+  "currentRound": 1,
+  "activeParticipantIndex": 0,
+  "participants": [
+    {
+      "combatantId": "valeros-1",
+      "combatantType": "CHARACTER",
+      "name": "Valeros",
+      "initiativeRoll": 18,
+      "initiativeTotal": 20,
+      "dexterityModifier": 2
+    }
+  ],
+  "activeParticipant": {
+    "combatantId": "valeros-1",
+    "combatantType": "CHARACTER",
+    "name": "Valeros",
+    "initiativeRoll": 18,
+    "initiativeTotal": 20,
+    "dexterityModifier": 2
+  }
+}
+```
+
+---
+
+## 6. Domain Enum Reference
+
+| Enum | Values |
+| --- | --- |
+| `StatType` | `STRENGTH`, `DEXTERITY`, `CONSTITUTION`, `INTELLIGENCE`, `WISDOM`, `CHARISMA`, `FORTITUDE`, `REFLEX`, `WILL`, `ARMOR_CLASS`, `BASE_ATTACK_BONUS`, `ATTACK_ROLL`, `DAMAGE_ROLL`, `HIT_POINTS` |
+| `ModifierType` | **Stackable:** `DODGE`, `UNTYPED`<br>**Non-stackable:** `ARMOR`, `SHIELD`, `DEXTERITY`, `SIZE`, `NATURAL_ARMOR`, `DEFLECTION`, `ENHANCEMENT`, `MORALE`, `LUCK`, `SACRED`, `PROFANE`, `INSIGHT`, `RESISTANCE`, `ALCHEMICAL` |
+| `SourceType` | `ITEM`, `SPELL`, `CONDITION`, `FEAT`, `RACIAL`, `TRAIT`, `GENERIC` |
+| `WeaponType` | `MELEE`, `RANGED`, `FINESSE` |
+| `ActionType` | `STANDARD`, `MOVE`, `SWIFT`, `FREE`, `FULL_ROUND` |
+| `CombatantType` | `CHARACTER`, `LAIR_ACTION`, `ENVIRONMENT` |
+| `EncounterStatus` | `PENDING`, `ACTIVE`, `COMPLETED` |
+
+---
+
+## 7. Error Response Contract
+
+All REST errors from [`GlobalExceptionHandler.java`](../src/main/java/com/themis/engine/api/common/error/GlobalExceptionHandler.java) and security filters use the same structured JSON schema ([`ErrorResponse.java`](../src/main/java/com/themis/engine/api/common/error/ErrorResponse.java)):
+
+```json
+{
+  "timestamp": "2026-12-11T00:15:00.123456",
+  "status": 400,
+  "error": "Validation Failed",
+  "message": "Input validation failed for request body",
+  "details": [
+    "baseStr: Base Strength must be at least 1"
+  ],
+  "fieldErrors": {
+    "baseStr": "Base Strength must be at least 1"
+  }
+}
+```
+
+| HTTP Status | Trigger Conditions | Notes |
+| --- | --- | --- |
+| `400 Bad Request` | Bean validation (`MethodArgumentNotValidException`, `HandlerMethodValidationException`, `ConstraintViolationException`), malformed JSON, missing/mistyped query params, malformed `If-Match`, `ActionNotAvailableException`, `IllegalArgumentException`, `IllegalStateException` | Populates `fieldErrors` for validation/parameter errors; `ActionNotAvailableException` sets `error = "Action Not Available"` and `details = ["actionType=..."]`. |
+| `401 Unauthorized` | Missing or invalid `X-API-KEY` header | Returned by `ApiKeyAuthFilter`. |
+| `404 Not Found` | `ResourceNotFoundException` or missing aggregate (`Optional.empty()`) | Note: `GET`/`DELETE` and `CharacterController` empty `Optional`s return `404` with empty body; `ResourceNotFoundException` (combat/encounter commands) returns `ErrorResponse`. |
+| `409 Conflict` | `ResourceAlreadyExistsException`, `DataIntegrityViolationException`, exhausted optimistic-lock retries (`OptimisticLockingFailureException`, `ObjectOptimisticLockingFailureException`, `OptimisticLockException`) | — |
+| `412 Precondition Failed` | `PreconditionFailedException` (`If-Match` version does not match current aggregate version) | Message includes expected vs. actual version. |
+| `429 Too Many Requests` | Client IP exceeds 100 requests/minute on `/api/**` | Includes `Retry-After` and `X-RateLimit-Remaining: 0` headers. |
+| `500 Internal Server Error` | Unhandled server exception | Logs full stack trace with a generated UUID; returns sanitized message and `details: ["correlationId=<uuid>"]`. |

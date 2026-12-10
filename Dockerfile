@@ -13,6 +13,7 @@ WORKDIR /app
 # Run as non-root user for security hardening
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser
-COPY --from=build /app/target/themis-engine-0.0.1-SNAPSHOT.jar app.jar
+COPY --from=build /app/target/themis-engine.jar app.jar
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD wget --spider -q http://localhost:8080/actuator/health || exit 1
 ENTRYPOINT ["java", "-jar", "app.jar"]

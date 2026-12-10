@@ -8,6 +8,7 @@ import com.themis.engine.domain.DiceRoll;
 import com.themis.engine.domain.RuleEngine;
 import com.themis.engine.domain.Weapon;
 import com.themis.engine.domain.WeaponType;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,12 +48,18 @@ public class CombatCommandServiceRetryTest {
         }
 
         @Bean
+        SimpleMeterRegistry meterRegistry() {
+            return new SimpleMeterRegistry();
+        }
+
+        @Bean
         CombatCommandService combatCommandService(
             CharacterStore characterStore,
             RuleEngine ruleEngine,
-            RandomGenerator randomGenerator
+            RandomGenerator randomGenerator,
+            SimpleMeterRegistry meterRegistry
         ) {
-            return new CombatCommandService(characterStore, ruleEngine, randomGenerator);
+            return new CombatCommandService(characterStore, ruleEngine, randomGenerator, meterRegistry);
         }
     }
 
@@ -65,13 +72,17 @@ public class CombatCommandServiceRetryTest {
     @Autowired
     private RandomGenerator randomGenerator;
 
+    @Autowired
+    private SimpleMeterRegistry meterRegistry;
+
     @BeforeEach
-    void resetMocks() {
+    void resetMocksAndMetrics() {
         reset(characterStore, randomGenerator);
+        meterRegistry.clear();
     }
 
     @Test
-    void shouldRetainRandomResultsAcrossRetries() {
+    void shouldRetainRandomResultsAcrossRetriesWithoutDoubleCountingErrorMetrics() {
         Character attacker = new Character("attacker", "Attacker", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0);
 
         Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2);
@@ -111,5 +122,15 @@ public class CombatCommandServiceRetryTest {
 
         // Ensure save was called three times (1st failed attacker, 2nd succeeded attacker, 3rd succeeded target)
         verify(characterStore, times(3)).save(any(Character.class));
+
+        // Verify retried attempt incremented retry counter and did NOT double-count outcome=error
+        assertThat(meterRegistry.counter(CombatCommandService.METRIC_ATTACK_COUNT, "outcome", "error").count()).isZero();
+        assertThat(meterRegistry.counter(CombatCommandService.METRIC_ATTACK_COUNT, "outcome", "critical").count()).isEqualTo(1.0);
+        assertThat(meterRegistry.timer(CombatCommandService.METRIC_ATTACK_TIME, "outcome", "critical").count()).isEqualTo(1L);
+        assertThat(meterRegistry.counter(
+            CombatCommandService.METRIC_OPTIMISTIC_LOCK_RETRY,
+            "service", "combat",
+            "operation", "resolve_attack"
+        ).count()).isEqualTo(1.0);
     }
 }

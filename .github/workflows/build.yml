@@ -56,7 +56,6 @@ jobs:
         SPRING_DATASOURCE_USERNAME: postgres
         SPRING_DATASOURCE_PASSWORD: test-password
         SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
-        SPRING_JPA_DATABASE_PLATFORM: org.hibernate.dialect.PostgreSQLDialect
         # Keep the default test suite deterministic against PostgreSQL.
         SPRING_CACHE_TYPE: simple
         THEMIS_RATE_LIMIT_STORE: memory
@@ -72,7 +71,6 @@ jobs:
         SPRING_DATASOURCE_USERNAME: postgres
         SPRING_DATASOURCE_PASSWORD: test-password
         SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
-        SPRING_JPA_DATABASE_PLATFORM: org.hibernate.dialect.PostgreSQLDialect
         SPRING_CACHE_TYPE: redis
         THEMIS_RATE_LIMIT_STORE: redis
         MANAGEMENT_HEALTH_REDIS_ENABLED: true

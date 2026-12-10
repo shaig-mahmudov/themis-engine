@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.themis.engine.IntegrationTest;
 import com.themis.engine.api.combat.request.ResolveAttackRequest;
+import com.themis.engine.application.character.CharacterCommandService;
 import com.themis.engine.application.combat.CombatCommandService;
 import com.themis.engine.application.combat.command.ResolveAttackCommand;
 import com.themis.engine.application.encounter.EncounterCommandService;
@@ -67,14 +68,19 @@ class ObservabilityMetricsAndLoggingTest {
     @Autowired
     private CharacterStore characterStore;
 
+    @Autowired
+    private CharacterCommandService characterCommandService;
+
     @Test
-    void prometheusEndpointExposesCombatAttackCountAndTimerMetrics() throws Exception {
+    void prometheusEndpointExposesCombatAttackAndCharacterOperationMetrics() throws Exception {
         Character attacker = new Character("obs-attacker", "Valeros", 1, 16, 12, 12, 10, 10, 10, 12, 2, 2, 1, 0);
         attacker.equipWeapon(new Weapon("obs-sword", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2));
         characterStore.save(attacker);
 
         Character target = new Character("obs-target", "Goblin", 1, 10, 10, 10, 10, 10, 10, 10, 0, 0, 0, 0);
         characterStore.save(target);
+
+        characterCommandService.damageCharacter("obs-target", 2);
 
         ResolveAttackRequest attackReq = new ResolveAttackRequest("obs-attacker", "obs-target", "obs-sword", 15);
         mockMvc.perform(post("/api/combat/attack")
@@ -87,7 +93,34 @@ class ObservabilityMetricsAndLoggingTest {
                 .header("X-API-KEY", "default-dev-key"))
             .andExpect(status().isOk())
             .andExpect(content().string(org.hamcrest.Matchers.containsString("themis_combat_attack_count_total")))
-            .andExpect(content().string(org.hamcrest.Matchers.containsString("themis_combat_attack_time_seconds")));
+            .andExpect(content().string(org.hamcrest.Matchers.containsString("themis_combat_attack_time_seconds")))
+            .andExpect(content().string(org.hamcrest.Matchers.containsString("themis_character_operation_count_total")));
+    }
+
+    @Test
+    void characterCommandServiceRecordsMetricsAndPopulatesMdc() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        CharacterStore store = mock(CharacterStore.class);
+        Character hero = new Character("obs-char-1", "Seelah", 1, 16, 10, 14, 10, 12, 14, 12, 1, 2, 0, 2);
+
+        AtomicReference<String> observedCharacterId = new AtomicReference<>();
+        when(store.findFreshById("obs-char-1")).thenAnswer(inv -> {
+            observedCharacterId.set(MDC.get("characterId"));
+            return Optional.of(hero);
+        });
+        when(store.findFreshById("missing-char")).thenReturn(Optional.empty());
+        when(store.save(any(Character.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CharacterCommandService service = new CharacterCommandService(store, registry);
+        service.damageCharacter("obs-char-1", 4);
+        assertThat(observedCharacterId.get()).isEqualTo("obs-char-1");
+        assertThat(MDC.get("characterId")).isNull();
+        assertThat(registry.counter(CharacterCommandService.METRIC_CHARACTER_OPERATION_COUNT, "operation", "damage", "outcome", "success").count()).isEqualTo(1.0);
+        assertThat(registry.timer(CharacterCommandService.METRIC_CHARACTER_OPERATION_TIME, "operation", "damage", "outcome", "success").count()).isEqualTo(1L);
+
+        service.healCharacter("missing-char", 2);
+        assertThat(MDC.get("characterId")).isNull();
+        assertThat(registry.counter(CharacterCommandService.METRIC_CHARACTER_OPERATION_COUNT, "operation", "heal", "outcome", "not_found").count()).isEqualTo(1.0);
     }
 
     @Test

@@ -3,7 +3,7 @@
 **Application Version:** `0.0.1-SNAPSHOT`  
 **Last Updated:** 2026-12-11
 
-This document describes the complete HTTP contract exposed by Themis Engine across its **29 REST endpoints** (`21` Character, `1` Combat, `7` Encounter) plus operational and OpenAPI routes.
+This document describes the complete HTTP contract exposed by Themis Engine across its **30 REST endpoints** (`21` Character, `1` Combat, `8` Encounter) plus operational and OpenAPI routes.
 
 ---
 
@@ -57,7 +57,7 @@ Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/
 ### Server-Side Retries & Client Retry / Idempotency Semantics
 All three application command services (`CharacterCommandService`, `CombatCommandService`, `EncounterCommandService`) use `@Retryable` for transient JPA optimistic-locking failures (`OptimisticLockingFailureException`, `ObjectOptimisticLockingFailureException`, `OptimisticLockException`):
 - **Retry Policy:** Up to **3 attempts** with exponential backoff (`50ms` initial delay, `100ms` max delay, `2.0x` multiplier).
-- **Combat Determinism:** `CombatCommandService` records generated random rolls in the Spring `RetryContext` (`ReplayingRandom`) and replays them on retry so a conflicted attack produces the same roll sequence instead of rerolling.
+- **Deterministic Roll Replay:** `CombatCommandService` (`resolveAttack`) and `EncounterCommandService` (`startEncounter`) record generated random rolls in Spring's `RetryContext` (`ReplayingRandom`) and replay them on retry so a conflicted attack or initiative roll produces the same sequence instead of rerolling.
 - **Exhausted Retries:** Returns `409 Conflict` (`"The resource was modified by another request. Reload the latest state and retry."`).
 
 **Client retry safety by operation category:**
@@ -86,15 +86,15 @@ All character endpoints are implemented in [`CharacterController.java`](../src/m
 | --- | --- | --- | --- | --- | --- |
 | `POST` | `/api/characters` | Body: `CreateCharacterRequest` | No | `201 Created` | `400`, `409` (duplicate ID) |
 | `GET` | `/api/characters/{id}` | — | No | `200 OK` | `400`, `404` |
-| `DELETE` | `/api/characters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409`, `412` |
+| `DELETE` | `/api/characters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409` (active/pending encounter or lock conflict), `412` |
 | `POST` | `/api/characters/{id}/equip-item` | Body: `EquipItemRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
-| `POST` | `/api/characters/{id}/unequip-item` | Query: `itemId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/unequip-item` *(deprecated)* | Query: `itemId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `DELETE` | `/api/characters/{id}/items/{itemId}` | Path: `itemId` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `POST` | `/api/characters/{id}/equip-weapon` | Body: `EquipWeaponRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
-| `POST` | `/api/characters/{id}/unequip-weapon` | Query: `weaponId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/unequip-weapon` *(deprecated)* | Query: `weaponId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `DELETE` | `/api/characters/{id}/weapons/{weaponId}` | Path: `weaponId` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `POST` | `/api/characters/{id}/equip-armor` | Body: `EquipArmorRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
-| `POST` | `/api/characters/{id}/unequip-armor` | Query: `armorId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
+| `POST` | `/api/characters/{id}/unequip-armor` *(deprecated)* | Query: `armorId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `DELETE` | `/api/characters/{id}/armors/{armorId}` | Path: `armorId` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `POST` | `/api/characters/{id}/apply-condition` | Body: `ApplyConditionRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `DELETE` | `/api/characters/{id}/conditions/{conditionId}` | Path: `conditionId` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
@@ -114,7 +114,7 @@ Implemented in [`CombatController.java`](../src/main/java/com/themis/engine/api/
 | --- | --- | --- | --- | --- | --- |
 | `POST` | `/api/combat/attack` | `ResolveAttackRequest` | No | `200 OK` (`AttackResponse`) | `400` (validation, weapon not equipped, unconscious/dead, standard action unavailable), `404` (attacker or target missing), `409` |
 
-### 4.3 Encounters (`/api/encounters`) — 7 Endpoints
+### 4.3 Encounters (`/api/encounters`) — 8 Endpoints
 
 Implemented in [`EncounterController.java`](../src/main/java/com/themis/engine/api/encounter/EncounterController.java). Encounter IDs are server-generated UUIDs. Responses return [`EncounterResponse`](../src/main/java/com/themis/engine/api/encounter/response/EncounterResponse.java) (plus `ETag`) unless noted otherwise.
 
@@ -124,6 +124,7 @@ Implemented in [`EncounterController.java`](../src/main/java/com/themis/engine/a
 | `GET` | `/api/encounters/{id}` | — | No | `200 OK` | `400`, `404` |
 | `DELETE` | `/api/encounters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/participants` | `AddParticipantRequest` | Optional | `200 OK` | `400` (not `PENDING`, duplicate `combatantId`, missing non-character `name`), `404` (encounter or `CHARACTER` missing), `409`, `412` |
+| `DELETE` | `/api/encounters/{id}/participants/{combatantId}` | — | Optional | `200 OK` | `400` (`COMPLETED` encounter), `404` (encounter or participant missing), `409`, `412` |
 | `POST` | `/api/encounters/{id}/start` | Optional `StartEncounterRequest` | Optional | `200 OK` | `400` (not `PENDING`, empty participants, invalid manual roll), `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/next-turn` | — | Optional | `200 OK` | `400` (not `ACTIVE`), `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/end` | — | Optional | `200 OK` | `400` (already `COMPLETED`), `404`, `409`, `412` |
@@ -442,7 +443,7 @@ All REST errors from [`GlobalExceptionHandler.java`](../src/main/java/com/themis
 | `400 Bad Request` | Bean validation (`MethodArgumentNotValidException`, `HandlerMethodValidationException`, `ConstraintViolationException`), malformed JSON, missing/mistyped query params, malformed `If-Match`, `ActionNotAvailableException`, `IllegalArgumentException`, `IllegalStateException` | Populates `fieldErrors` for validation/parameter errors; `ActionNotAvailableException` sets `error = "Action Not Available"` and `details = ["actionType=..."]`. |
 | `401 Unauthorized` | Missing or invalid `X-API-KEY` header | Returned by `ApiKeyAuthFilter`. |
 | `404 Not Found` | `ResourceNotFoundException` or missing aggregate (`Optional.empty()`) | Note: `GET`/`DELETE` and `CharacterController` empty `Optional`s return `404` with empty body; `ResourceNotFoundException` (combat/encounter commands) returns `ErrorResponse`. |
-| `409 Conflict` | `ResourceAlreadyExistsException`, `DataIntegrityViolationException`, exhausted optimistic-lock retries (`OptimisticLockingFailureException`, `ObjectOptimisticLockingFailureException`, `OptimisticLockException`) | — |
+| `409 Conflict` | `ResourceAlreadyExistsException`, `ResourceConflictException` (e.g., deleting a character in a pending/active encounter), `DataIntegrityViolationException`, exhausted optimistic-lock retries (`OptimisticLockingFailureException`, `ObjectOptimisticLockingFailureException`, `OptimisticLockException`) | — |
 | `412 Precondition Failed` | `PreconditionFailedException` (`If-Match` version does not match current aggregate version) | Message includes expected vs. actual version. |
 | `429 Too Many Requests` | Client IP exceeds 100 requests/minute on `/api/**` | Includes `Retry-After` and `X-RateLimit-Remaining: 0` headers. |
 | `500 Internal Server Error` | Unhandled server exception | Logs full stack trace with a generated UUID; returns sanitized message and `details: ["correlationId=<uuid>"]`. |

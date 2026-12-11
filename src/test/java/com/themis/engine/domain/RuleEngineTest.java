@@ -317,4 +317,25 @@ class RuleEngineTest {
     void testCalculateArmorClassRejectsNullCharacter() {
         assertThrows(IllegalArgumentException.class, () -> ruleEngine.calculateArmorClass(null));
     }
+
+    @Test
+    void testEvaluateAttackDoesNotMutateTargetWhileResolveAttackAppliesDamage() {
+        Character attacker = new Character("att", "Attacker", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0);
+        Character target = new Character("tgt", "Target", 1, 10, 10, 10, 10, 10, 10, 10, 0, 0, 0, 0);
+        Weapon longsword = new Weapon("lswd", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2);
+        var mockRng = mock(RandomGenerator.class);
+        when(mockRng.nextInt(1, 9)).thenReturn(6);
+
+        AttackResult evaluated = ruleEngine.evaluateAttack(attacker, longsword, target, 15, mockRng);
+        assertTrue(evaluated.isHit());
+        assertEquals(8, evaluated.damageDealt()); // 6 + 2 STR
+        assertEquals(0, target.getCurrentDamage());
+        assertEquals(10, target.getCurrentHitPoints());
+
+        AttackResult resolved = ruleEngine.resolveAttack(attacker, longsword, target, 15, mockRng);
+        assertTrue(resolved.isHit());
+        assertEquals(8, resolved.damageDealt());
+        assertEquals(8, target.getCurrentDamage());
+        assertEquals(2, target.getCurrentHitPoints());
+    }
 }

@@ -22,18 +22,17 @@ public class RuleEngine {
     }
 
     /**
-     * Resolves an attack from an attacker against a target using a specific weapon.
-     * Enforces automatic hits (20), automatic misses (1), critical threat confirmation,
-     * strength/dexterity scaling based on weapon type, and applying resolved damage.
+     * Evaluates an attack from an attacker against a target using a specific weapon
+     * without mutating target hit points.
      *
-     * @param attacker     the attacking Character
-     * @param weapon       the Weapon being used
-     * @param target       the target Character
-     * @param d20Roll      the d20 attack roll result (must be between 1 and 20)
-     * @param random       a RandomGenerator for confirm rolls and damage rolls
+     * @param attacker the attacking Character
+     * @param weapon   the Weapon being used
+     * @param target   the target Character
+     * @param d20Roll  the d20 attack roll result (must be between 1 and 20)
+     * @param random   a RandomGenerator for confirm rolls and damage rolls
      * @return the detailed AttackResult
      */
-    public AttackResult resolveAttack(
+    public AttackResult evaluateAttack(
         Character attacker,
         Weapon weapon,
         Character target,
@@ -102,7 +101,6 @@ public class RuleEngine {
         }
         
         int damageDealt = Math.max(1, damageSum);
-        target.damage(damageDealt);
 
         String description;
         if (isCritical) {
@@ -121,5 +119,31 @@ public class RuleEngine {
             damageDealt,
             description
         );
+    }
+
+    /**
+     * Resolves an attack from an attacker against a target using a specific weapon.
+     * Enforces automatic hits (20), automatic misses (1), critical threat confirmation,
+     * strength/dexterity scaling based on weapon type, and applying resolved damage.
+     *
+     * @param attacker     the attacking Character
+     * @param weapon       the Weapon being used
+     * @param target       the target Character
+     * @param d20Roll      the d20 attack roll result (must be between 1 and 20)
+     * @param random       a RandomGenerator for confirm rolls and damage rolls
+     * @return the detailed AttackResult
+     */
+    public AttackResult resolveAttack(
+        Character attacker,
+        Weapon weapon,
+        Character target,
+        int d20Roll,
+        RandomGenerator random
+    ) {
+        AttackResult result = evaluateAttack(attacker, weapon, target, d20Roll, random);
+        if (result.isHit() && result.damageDealt() > 0) {
+            target.damage(result.damageDealt());
+        }
+        return result;
     }
 }

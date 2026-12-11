@@ -66,9 +66,9 @@ Eliminate the highest-risk data consistency and deployment problems before chang
 
 - Run PostgreSQL Testcontainers tests as part of the normal CI pipeline. ✅ (GitHub Actions workflow runs real PostgreSQL and Redis service containers)
 - Add concurrency tests demonstrating that stale updates fail rather than overwrite newer state. ✅ (OptimisticLockingIntegrationTest)
-- Add migration tests for existing character and encounter data. ❌ (not done)
+- Add migration tests for existing character and encounter data. ✅ (`FlywayMigrationDataTest` seeds pre-V6 rows and verifies V5→V8 upgrade)
 - Add security tests for CORS, actuator access, trusted proxies, and safe error responses. ✅ (SecurityAndRateLimitTest)
-- Resolve or replace the Windows Maven wrapper bootstrap path so local verification is consistent. ❌ (not resolved)
+- Resolve or replace the Windows Maven wrapper bootstrap path so local verification is consistent. ✅ (`.\mvnw.cmd -B test` executes reliably on Windows)
 
 ### Deliverables
 
@@ -415,7 +415,7 @@ Publish a stable integration contract and add real-time capabilities only after 
   - unequip item; ✅ (`POST /unequip-item` & `DELETE /items/{itemId}`)
   - unequip weapon; ✅ (`POST /unequip-weapon` & `DELETE /weapons/{weaponId}`)
   - remove condition/effect; ✅ (`DELETE /conditions/{conditionId}`)
-  - remove encounter participant;
+  - remove encounter participant; ✅ (`DELETE /api/encounters/{id}/participants/{combatantId}`)
   - delete/archive character and encounter where required. ✅ (`DELETE /api/characters/{id}` & `DELETE /api/encounters/{id}`)
 - Add list/search endpoints with pagination.
 - Standardize ID generation and validation.
@@ -517,14 +517,12 @@ Every phase should satisfy these gates before it is considered complete:
 
 ## Recommended first implementation backlog
 
-The initial foundational batch was delivered across Phases 9–13 of the implementation walkthrough, completing Roadmap Phase 1 (except migration data tests) and Phase 2 (core architecture and ArchUnit boundaries), plus major Phase 6 items (OpenAPI, `ETag`/`If-Match`, symmetric deletes, Micrometer Prometheus metrics, structured JSON/MDC logging, and snapshot Redis caching).
+The initial foundational batch was delivered across Phases 9–13 of the implementation walkthrough, completing Roadmap Phase 1 and Phase 2 (core architecture and ArchUnit boundaries), plus major Phase 6 items (OpenAPI, `ETag`/`If-Match`, symmetric deletes, encounter participant removal, Micrometer Prometheus metrics, structured JSON/MDC logging, and resilient snapshot Redis caching).
 
 Remaining items from those earlier phases:
 
-1. Add migration tests for existing character and encounter data.
-2. Verify/resolve the Windows Maven wrapper bootstrap path consistently across local developer machines.
-3. Add HTTP idempotency keys for non-idempotent mutating endpoints (`POST /api/combat/attack`, `damage`, `next-turn`) and define an API versioning policy.
-4. Add list/search endpoints with pagination and encounter participant removal.
+1. Add HTTP idempotency keys for non-idempotent mutating endpoints (`POST /api/combat/attack`, `damage`, `next-turn`) and define an API versioning policy.
+2. Add list/search endpoints with pagination.
 
 ## Related documentation
 

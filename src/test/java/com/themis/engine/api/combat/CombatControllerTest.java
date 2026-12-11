@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Map;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -191,5 +192,44 @@ class CombatControllerTest {
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.error").value("Not Found"))
                 .andExpect(jsonPath("$.message").value("Attacker character not found: nonexistent-attacker"));
+    }
+
+    @Test
+    void testResolveAttack_LethalSelfAttackSucceedsAndPersistsDeadState() throws Exception {
+        Character selfAttacker = new Character(
+            "self-attacker-id", "Self Hero", 1,
+            16, 10, 10, 10, 10, 10,
+            10, 5, 0, 0, 0
+        );
+        Weapon lethalBlade = new Weapon(
+            "lethal-blade", "Lethal Blade", WeaponType.MELEE,
+            Map.of(StatType.DAMAGE_ROLL, List.of(
+                new Modifier(20, ModifierType.UNTYPED, new ModifierSource("lethal-blade", "Lethal Blade", SourceType.ITEM))
+            )),
+            DiceRoll.parse("1d8"), 20, 2
+        );
+        selfAttacker.equipWeapon(lethalBlade);
+        characterStore.save(selfAttacker);
+
+        ResolveAttackRequest selfAttack = new ResolveAttackRequest(
+            "self-attacker-id",
+            "self-attacker-id",
+            "lethal-blade",
+            15
+        );
+
+        mockMvc.perform(post("/api/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(selfAttack)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isHit").value(true))
+                .andExpect(jsonPath("$.damageDealt").value(org.hamcrest.Matchers.greaterThanOrEqualTo(24)));
+
+        mockMvc.perform(get("/api/characters/self-attacker-id")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isDead").value(true))
+                .andExpect(jsonPath("$.turnState.standardUsed").value(true));
     }
 }

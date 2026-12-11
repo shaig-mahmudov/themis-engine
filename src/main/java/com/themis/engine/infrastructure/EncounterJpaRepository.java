@@ -12,4 +12,7 @@ public interface EncounterJpaRepository extends JpaRepository<EncounterEntity, S
     @Modifying(flushAutomatically = true, clearAutomatically = false)
     @Query("update EncounterEntity e set e.version = e.version + 1 where e.id = :id and e.version = :version")
     int incrementVersion(@Param("id") String id, @Param("version") Long version);
+
+    @Query("select (count(p) > 0) from EncounterParticipantEntity p where p.id.combatantId = :characterId and p.combatantType = 'CHARACTER' and p.encounter.status <> 'COMPLETED'")
+    boolean existsNonCompletedEncounterWithCharacter(@Param("characterId") String characterId);
 }

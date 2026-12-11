@@ -172,4 +172,42 @@ class EncounterApplicationServiceTest {
         assertThatThrownBy(() -> command.manualRolls().put("new", 10))
             .isInstanceOf(UnsupportedOperationException.class);
     }
+
+    @Test
+    void removeParticipantTriggersStartTurnOnlyWhenActiveParticipantChanges() {
+        EncounterStore encounterStore = mock(EncounterStore.class);
+        CharacterStore characterStore = mock(CharacterStore.class);
+        Encounter encounter = new Encounter("encounter-1", "Skirmish");
+        encounter.addParticipant(new com.themis.engine.domain.EncounterParticipant(
+            "char-1", CombatantType.CHARACTER, "Valeros", null, null, 2
+        ));
+        encounter.addParticipant(new com.themis.engine.domain.EncounterParticipant(
+            "char-2", CombatantType.CHARACTER, "Seoni", null, null, 4
+        ));
+        encounter.addParticipant(new com.themis.engine.domain.EncounterParticipant(
+            "lair-1", CombatantType.LAIR_ACTION, "Falling Rocks", null, null, 0
+        ));
+        encounter.start(Map.of("char-1", 18, "char-2", 12, "lair-1", 5), RandomGenerator.getDefault(), id -> 0);
+
+        Character seoni = new Character("char-2", "Seoni", 1, 10, 14, 10, 10, 10, 14, 10, 0, 0, 0, 2);
+        seoni.consumeAction(com.themis.engine.domain.ActionType.STANDARD);
+
+        when(encounterStore.findFreshById("encounter-1")).thenReturn(Optional.of(encounter));
+        when(characterStore.findFreshById("char-2")).thenReturn(Optional.of(seoni));
+        when(encounterStore.save(encounter)).thenReturn(encounter);
+
+        EncounterCommandService service = new EncounterCommandService(encounterStore, characterStore, mock(RandomGenerator.class));
+
+        // Removing non-active participant (lair-1) does NOT trigger startTurn on char-2
+        service.removeParticipant("encounter-1", "lair-1");
+        assertThat(seoni.getTurnState().isStandardUsed()).isTrue();
+        verify(characterStore, never()).save(seoni);
+
+        // Removing active participant (char-1) advances to char-2 and triggers startTurn
+        Encounter updated = service.removeParticipant("encounter-1", "char-1");
+        assertThat(updated.getActiveParticipant()).isPresent();
+        assertThat(updated.getActiveParticipant().get().combatantId()).isEqualTo("char-2");
+        assertThat(seoni.getTurnState().isStandardUsed()).isFalse();
+        verify(characterStore).save(seoni);
+    }
 }

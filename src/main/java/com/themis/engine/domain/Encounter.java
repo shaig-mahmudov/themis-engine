@@ -97,6 +97,62 @@ public class Encounter implements java.io.Serializable {
     }
 
     /**
+     * Removes a participant from the encounter by combatant ID.
+     * Allowed in PENDING and ACTIVE encounters; disallowed in COMPLETED encounters.
+     * When removing from an ACTIVE encounter, adjusts the active turn pointer and round
+     * as needed.
+     *
+     * @param combatantId the combatant ID to remove
+     * @return true if the active participant changed in an ACTIVE encounter (so the caller
+     *         should trigger {@link Character#startTurn()} for the new active participant)
+     */
+    public boolean removeParticipant(String combatantId) {
+        if (combatantId == null || combatantId.isBlank()) {
+            throw new IllegalArgumentException("Combatant ID cannot be null or blank");
+        }
+        if (status == EncounterStatus.COMPLETED) {
+            throw new IllegalStateException("Cannot remove participants from a COMPLETED encounter");
+        }
+
+        int idx = -1;
+        for (int i = 0; i < participants.size(); i++) {
+            if (participants.get(i).combatantId().equals(combatantId)) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx == -1) {
+            throw new ResourceNotFoundException("Participant not found in encounter " + id + ": " + combatantId);
+        }
+
+        participants.remove(idx);
+
+        if (status != EncounterStatus.ACTIVE) {
+            return false;
+        }
+
+        if (participants.isEmpty()) {
+            activeParticipantIndex = 0;
+            return false;
+        }
+
+        if (idx < activeParticipantIndex) {
+            activeParticipantIndex--;
+            return false;
+        }
+
+        if (idx == activeParticipantIndex) {
+            if (activeParticipantIndex >= participants.size()) {
+                activeParticipantIndex = 0;
+                currentRound++;
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
      * Rolls initiative for all participants and transitions status to ACTIVE.
      * Uses optional manual die rolls if supplied, otherwise rolls 1d20.
      */

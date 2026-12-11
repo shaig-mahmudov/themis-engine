@@ -14,7 +14,7 @@ import com.themis.engine.application.character.command.ConfigureSpellcastingComm
 import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.StatType;
-
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -95,6 +95,7 @@ public class CharacterController {
             .orElse(ResponseEntity.notFound().build());
     }
 
+    @Operation(deprecated = true, summary = "Deprecated: use DELETE /api/characters/{id}/items/{itemId} instead")
     @PostMapping("/{id}/unequip-item")
     public ResponseEntity<CharacterResponse> unequipItem(
         @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
@@ -131,6 +132,7 @@ public class CharacterController {
             .orElse(ResponseEntity.notFound().build());
     }
 
+    @Operation(deprecated = true, summary = "Deprecated: use DELETE /api/characters/{id}/weapons/{weaponId} instead")
     @PostMapping("/{id}/unequip-weapon")
     public ResponseEntity<CharacterResponse> unequipWeapon(
         @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
@@ -167,6 +169,7 @@ public class CharacterController {
             .orElse(ResponseEntity.notFound().build());
     }
 
+    @Operation(deprecated = true, summary = "Deprecated: use DELETE /api/characters/{id}/armors/{armorId} instead")
     @PostMapping("/{id}/unequip-armor")
     public ResponseEntity<CharacterResponse> unequipArmor(
         @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,

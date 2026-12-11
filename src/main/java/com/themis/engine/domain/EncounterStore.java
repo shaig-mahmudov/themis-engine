@@ -28,4 +28,10 @@ public interface EncounterStore {
      * @return true if the encounter existed and was deleted, false otherwise
      */
     boolean deleteById(String id);
+
+    /**
+     * Checks whether the given character ID is a participant in any non-completed
+     * (PENDING or ACTIVE) encounter.
+     */
+    boolean existsNonCompletedEncounterWithCharacter(String characterId);
 }

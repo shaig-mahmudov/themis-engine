@@ -7,6 +7,8 @@ import com.themis.engine.domain.EncounterStatus;
 import com.themis.engine.domain.EncounterStore;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.OptimisticLockException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
@@ -26,6 +28,8 @@ import java.util.Optional;
 
 @Component
 public class PostgresEncounterRepositoryAdapter implements EncounterStore {
+
+    private static final Logger log = LoggerFactory.getLogger(PostgresEncounterRepositoryAdapter.class);
 
     private final EncounterJpaRepository repository;
     private final CacheManager cacheManager;
@@ -116,16 +120,29 @@ public class PostgresEncounterRepositoryAdapter implements EncounterStore {
         return true;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsNonCompletedEncounterWithCharacter(String characterId) {
+        if (characterId == null || characterId.isBlank()) {
+            throw new IllegalArgumentException("Character ID cannot be null or blank");
+        }
+        return repository.existsNonCompletedEncounterWithCharacter(characterId);
+    }
+
     private void evictEncounterCache(String encounterId) {
         if (cacheManager != null && encounterId != null) {
-            Cache cache = cacheManager.getCache("encounters");
-            // Unwrap TransactionAwareCacheDecorator so eviction executes immediately
-            // even when the surrounding transaction is about to roll back.
-            if (cache instanceof TransactionAwareCacheDecorator decorator) {
-                cache = decorator.getTargetCache();
-            }
-            if (cache != null) {
-                cache.evictIfPresent(encounterId);
+            try {
+                Cache cache = cacheManager.getCache("encounters");
+                // Unwrap TransactionAwareCacheDecorator so eviction executes immediately
+                // even when the surrounding transaction is about to roll back.
+                if (cache instanceof TransactionAwareCacheDecorator decorator) {
+                    cache = decorator.getTargetCache();
+                }
+                if (cache != null) {
+                    cache.evictIfPresent(encounterId);
+                }
+            } catch (RuntimeException cacheEx) {
+                log.warn("Failed to evict encounter '{}' from cache during rollback: {}", encounterId, cacheEx.getMessage());
             }
         }
     }

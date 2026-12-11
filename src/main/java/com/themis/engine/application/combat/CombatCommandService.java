@@ -1,6 +1,7 @@
 package com.themis.engine.application.combat;
 
 import com.themis.engine.application.combat.command.ResolveAttackCommand;
+import com.themis.engine.application.common.ReplayingRandom;
 import com.themis.engine.domain.ActionNotAvailableException;
 import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.AttackResult;
@@ -26,8 +27,6 @@ import org.springframework.retry.support.RetrySynchronizationManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.random.RandomGenerator;
 
@@ -80,34 +79,6 @@ public class CombatCommandService {
         this.meterRegistry = meterRegistry != null ? meterRegistry : new SimpleMeterRegistry();
     }
 
-    private static class ReplayingRandom implements RandomGenerator {
-        private final RandomGenerator delegate;
-        private final List<Integer> recorded;
-        private int index = 0;
-
-        public ReplayingRandom(RandomGenerator delegate, List<Integer> sharedRecorded) {
-            this.delegate = delegate;
-            this.recorded = sharedRecorded;
-        }
-
-        @Override
-        public long nextLong() {
-            return delegate.nextLong();
-        }
-
-        @Override
-        public int nextInt(int origin, int bound) {
-            if (index < recorded.size()) {
-                return recorded.get(index++);
-            }
-            int val = delegate.nextInt(origin, bound);
-            recorded.add(val);
-            index++;
-            return val;
-        }
-    }
-
-    @SuppressWarnings("unchecked")
     public AttackResult resolveAttack(ResolveAttackCommand command) {
         Objects.requireNonNull(command, "Resolve attack command cannot be null");
 
@@ -136,15 +107,7 @@ public class CombatCommandService {
         RetryContext context = RetrySynchronizationManager.getContext();
 
         try {
-            RandomGenerator activeRandom = this.random;
-            if (context != null) {
-                List<Integer> recordedRolls = (List<Integer>) context.getAttribute("combat.random.rolls");
-                if (recordedRolls == null) {
-                    recordedRolls = new ArrayList<>();
-                    context.setAttribute("combat.random.rolls", recordedRolls);
-                }
-                activeRandom = new ReplayingRandom(this.random, recordedRolls);
-            }
+            RandomGenerator activeRandom = ReplayingRandom.forRetryContext(this.random, context, "combat.random.rolls");
 
             if (attackerId == null || attackerId.isBlank()) {
                 throw new IllegalArgumentException("Attacker ID cannot be null or blank");
@@ -184,8 +147,11 @@ public class CombatCommandService {
             }
 
             int roll = d20Roll != null ? d20Roll : activeRandom.nextInt(1, 21);
-            AttackResult result = ruleEngine.resolveAttack(attacker, weapon, target, roll, activeRandom);
+            AttackResult result = ruleEngine.evaluateAttack(attacker, weapon, target, roll, activeRandom);
             attacker.consumeAction(ActionType.STANDARD);
+            if (result.isHit() && result.damageDealt() > 0) {
+                target.damage(result.damageDealt());
+            }
 
             characterStore.save(attacker);
             if (target != attacker) {

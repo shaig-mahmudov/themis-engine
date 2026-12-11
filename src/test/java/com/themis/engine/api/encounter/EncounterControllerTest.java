@@ -222,4 +222,96 @@ class EncounterControllerTest {
                 .header("X-API-KEY", "default-dev-key"))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void testRemoveParticipantAndCharacterDeleteConflictGuard() throws Exception {
+        // 1. Create two characters
+        for (String id : java.util.List.of("guard-char-1", "guard-char-2")) {
+            CreateCharacterRequest req = new CreateCharacterRequest(
+                id, id.equals("guard-char-1") ? "Valeros" : "Seoni", 1,
+                12, 12, 12, 10, 10, 10,
+                10, 1, 0, 0, 0
+            );
+            mockMvc.perform(post("/api/characters")
+                    .header("X-API-KEY", "default-dev-key")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isCreated());
+        }
+
+        // Consume standard action on guard-char-2 so we can verify startTurn fires when guard-char-1 is removed
+        mockMvc.perform(post("/api/characters/guard-char-2/consume-action")
+                .header("X-API-KEY", "default-dev-key")
+                .param("type", "STANDARD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.turnState.standardUsed").value(true));
+
+        // 2. Create encounter and add both characters
+        String encJson = mockMvc.perform(post("/api/encounters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new CreateEncounterRequest("Guard Test"))))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String encounterId = objectMapper.readTree(encJson).get("id").asText();
+
+        for (String id : java.util.List.of("guard-char-1", "guard-char-2")) {
+            mockMvc.perform(post("/api/encounters/" + encounterId + "/participants")
+                    .header("X-API-KEY", "default-dev-key")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(new AddParticipantRequest(id, CombatantType.CHARACTER, null, null))))
+                    .andExpect(status().isOk());
+        }
+
+        // 3. Deleting character in PENDING encounter fails with 409 Conflict
+        mockMvc.perform(delete("/api/characters/guard-char-1")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isConflict());
+
+        // 4. Start encounter (guard-char-1 goes first: 18 vs 10)
+        StartEncounterRequest startReq = new StartEncounterRequest(Map.of("guard-char-1", 18, "guard-char-2", 10));
+        mockMvc.perform(post("/api/encounters/" + encounterId + "/start")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(startReq)))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"3\""))
+                .andExpect(jsonPath("$.activeParticipant.combatantId").value("guard-char-1"));
+
+        // Deleting character in ACTIVE encounter still fails with 409 Conflict
+        mockMvc.perform(delete("/api/characters/guard-char-1")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isConflict());
+
+        // 5. Remove active participant with matching If-Match -> advances turn to guard-char-2 and bumps ETag
+        mockMvc.perform(delete("/api/encounters/" + encounterId + "/participants/guard-char-1")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"3\""))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"4\""))
+                .andExpect(jsonPath("$.participants.length()").value(1))
+                .andExpect(jsonPath("$.activeParticipant.combatantId").value("guard-char-2"));
+
+        // Verify guard-char-2's turn started (standardUsed reset to false)
+        mockMvc.perform(get("/api/characters/guard-char-2")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.turnState.standardUsed").value(false));
+
+        // Now guard-char-1 can be deleted cleanly (204)
+        mockMvc.perform(delete("/api/characters/guard-char-1")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isNoContent());
+
+        // 6. End encounter -> guard-char-2 belongs only to COMPLETED encounter, so deletion succeeds (204)
+        mockMvc.perform(post("/api/encounters/" + encounterId + "/end")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"4\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+
+        mockMvc.perform(delete("/api/characters/guard-char-2")
+                .header("X-API-KEY", "default-dev-key"))
+                .andExpect(status().isNoContent());
+    }
 }

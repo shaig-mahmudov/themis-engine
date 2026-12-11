@@ -91,7 +91,7 @@ Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/
 - Uses `RedisCacheManager.builder(...).transactionAware()`, a `60`-minute TTL, `disableCachingNullValues()`, and two dedicated caches: `characters` and `encounters`.
 - Serializes via immutable snapshot records in [`CharacterCacheSerializer.java`](../src/main/java/com/themis/engine/infrastructure/CharacterCacheSerializer.java) and [`EncounterCacheSerializer.java`](../src/main/java/com/themis/engine/infrastructure/EncounterCacheSerializer.java) (avoiding JDK serialization and permissive Jackson polymorphic typing).
 - **Read vs. Write Paths:** Query services read via `findById` (`@Cacheable`); command services load authoritative state via `findFreshById` (no `@Cacheable`). Successful writes update the cache via `@CachePut` and deletes evict via `@CacheEvict`.
-- **Rollback Eviction & Degradation:** On `OptimisticLockingFailureException` or `OptimisticLockException`, repository adapters unwrap `TransactionAwareCacheDecorator` to call `targetCache.evict(...)` immediately so rolled-back transactions cannot leave stale cache entries. PostgreSQL remains the system of record; in environments without Redis, set `SPRING_CACHE_TYPE=simple` and `THEMIS_RATE_LIMIT_STORE=memory`.
+- **Rollback Eviction & Degradation:** On `OptimisticLockingFailureException` or `OptimisticLockException`, repository adapters unwrap `TransactionAwareCacheDecorator` to call `targetCache.evictIfPresent(...)` immediately (catching and logging any cache outage so the lock exception is never masked). For Spring Cache annotations (`@Cacheable`, `@CachePut`, `@CacheEvict`), [`CacheResilienceConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/CacheResilienceConfiguration.java) registers [`ResilientCacheErrorHandler.java`](../src/main/java/com/themis/engine/infrastructure/ResilientCacheErrorHandler.java), which logs warnings, increments `themis.cache.error.count`, and suppresses cache exceptions so reads and writes fall back transparently to PostgreSQL. PostgreSQL remains the system of record; in environments without Redis, set `SPRING_CACHE_TYPE=simple` and `THEMIS_RATE_LIMIT_STORE=memory`.
 
 ---
 
@@ -120,7 +120,8 @@ Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/
 | `themis.encounter.started.count` | Counter | *(none)* | Incremented on successful `startEncounter`. |
 | `themis.encounter.completed.count` | Counter | *(none)* | Incremented on successful `endEncounter`. |
 | `themis.encounter.turn.advanced.count` | Counter | *(none)* | Incremented on successful `nextTurn`. |
-| `themis.encounter.operation.time` | Timer | `operation` (`create`, `add_participant`, `start`, `next_turn`, `end`, `delete`), `outcome` (`success`, `not_found`, `conflict`, `error`) | Recorded once per terminal encounter command attempt. |
+| `themis.encounter.operation.time` | Timer | `operation` (`create`, `add_participant`, `remove_participant`, `start`, `next_turn`, `end`, `delete`), `outcome` (`success`, `not_found`, `conflict`, `error`) | Recorded once per terminal encounter command attempt. |
 | `themis.optimistic_lock.retry.count` | Counter | `service` (`character`, `combat`, `encounter`), `operation` | Incremented on each optimistic-lock retry before the final attempt. |
+| `themis.cache.error.count` | Counter | `cache`, `operation` (`get`, `put`, `evict`, `clear`) | Incremented by `ResilientCacheErrorHandler` when a cache operation fails and falls back to PostgreSQL. |
 
 When a transient optimistic-lock conflict triggers a retry (`attempt < MAX_RETRY_ATTEMPTS`), intermediate attempts increment `themis.optimistic_lock.retry.count` and suppress final operation counters/timers so retries do not double-count business operations.

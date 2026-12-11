@@ -24,7 +24,7 @@ Themis Engine is a backend rules, character, combat, and encounter management se
 - Real-time WebSocket / STOMP / SSE event push (the unused WebSocket starter was removed until domain events are introduced).
 - Content catalogs (classes, feats, spells, prerequisites, monsters) and multiclass spellcasting progressions.
 - Contextual AC (`touch`, `flat-footed`), combat maneuvers (`CMB`/`CMD`), damage reduction / resistances, nonlethal damage, temporary HP, and attacks of opportunity.
-- List/search endpoints with pagination, encounter participant removal, HTTP idempotency keys, and multi-tenant user/role authentication.
+- List/search endpoints with pagination, HTTP idempotency keys, and multi-tenant user/role authentication.
 
 ---
 
@@ -216,7 +216,7 @@ For full details on test profiles, Testcontainers scaffolding, and ArchUnit guar
 
 | Document | Description |
 | --- | --- |
-| [API Reference](docs/API_REFERENCE.md) | Complete reference for all 29 REST endpoints, DTO schemas, validation rules, `ETag`/`If-Match`, retry semantics, enums, and error contracts. |
+| [API Reference](docs/API_REFERENCE.md) | Complete reference for all 30 REST endpoints, DTO schemas, validation rules, `ETag`/`If-Match`, retry semantics, enums, and error contracts. |
 | [Rules Engine Guide](docs/RULES_ENGINE.md) | Domain mechanics for attributes, modifier stacking, armor Dex caps, HP/death, weapon scoping, timed conditions, action economy, spellcasting, combat, and encounters. |
 | [Configuration & Operations](docs/CONFIGURATION_AND_OPERATIONS.md) | Environment variables, security/CORS, Redis Lua rate limiting, Redis snapshot caching, Docker, logging/MDC, and Micrometer Prometheus metrics. |
 | [Development & Testing](docs/DEVELOPMENT_AND_TESTING.md) | Package layout, all 28 ArchUnit rules, Flyway migration history (`V1`–`V8`), test suites, Testcontainers, and CI pipeline. |

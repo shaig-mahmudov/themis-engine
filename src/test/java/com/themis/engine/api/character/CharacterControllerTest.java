@@ -579,4 +579,13 @@ class CharacterControllerTest {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void testOpenApiMarksLegacyPostUnequipEndpointsAsDeprecated() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/characters/{id}/unequip-item'].post.deprecated").value(true))
+                .andExpect(jsonPath("$.paths['/api/characters/{id}/unequip-weapon'].post.deprecated").value(true))
+                .andExpect(jsonPath("$.paths['/api/characters/{id}/unequip-armor'].post.deprecated").value(true));
+    }
+
 }

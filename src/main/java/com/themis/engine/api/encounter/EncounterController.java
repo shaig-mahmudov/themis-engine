@@ -88,6 +88,17 @@ public class EncounterController {
         return buildResponse(HttpStatus.OK, encounter);
     }
 
+    @DeleteMapping("/{id}/participants/{combatantId}")
+    public ResponseEntity<EncounterResponse> removeParticipant(
+        @PathVariable @NotBlank(message = "Encounter ID cannot be blank") String id,
+        @PathVariable @NotBlank(message = "Combatant ID cannot be blank") String combatantId,
+        @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch
+    ) {
+        Long expectedVersion = IfMatchHeaderParser.parseExpectedVersion(ifMatch);
+        Encounter encounter = encounterCommandService.removeParticipant(id, combatantId, expectedVersion);
+        return buildResponse(HttpStatus.OK, encounter);
+    }
+
     @PostMapping("/{id}/start")
     public ResponseEntity<EncounterResponse> startEncounter(
         @PathVariable @NotBlank(message = "Encounter ID cannot be blank") String id,

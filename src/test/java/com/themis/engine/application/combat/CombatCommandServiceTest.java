@@ -67,14 +67,15 @@ class CombatCommandServiceTest {
         AttackResult expected = new AttackResult(true, false, 17, 0, 5, "Hit");
         when(characterStore.findFreshById("attacker")).thenReturn(Optional.of(attacker));
         when(characterStore.findFreshById("target")).thenReturn(Optional.of(target));
-        when(ruleEngine.resolveAttack(attacker, weapon, target, 14, random)).thenReturn(expected);
+        when(ruleEngine.evaluateAttack(attacker, weapon, target, 14, random)).thenReturn(expected);
 
         AttackResult result = new CombatCommandService(characterStore, ruleEngine, random)
             .resolveAttack(new ResolveAttackCommand("attacker", "target", "weapon", 14));
 
         org.assertj.core.api.Assertions.assertThat(result).isSameAs(expected);
         org.assertj.core.api.Assertions.assertThat(attacker.getTurnState().isStandardUsed()).isTrue();
-        verify(ruleEngine).resolveAttack(attacker, weapon, target, 14, random);
+        org.assertj.core.api.Assertions.assertThat(target.getCurrentDamage()).isEqualTo(5);
+        verify(ruleEngine).evaluateAttack(attacker, weapon, target, 14, random);
         verify(characterStore).save(attacker);
         verify(characterStore).save(target);
     }
@@ -100,7 +101,7 @@ class CombatCommandServiceTest {
             .extracting(ex -> ((ActionNotAvailableException) ex).getActionType())
             .isEqualTo(ActionType.STANDARD);
 
-        verify(ruleEngine, never()).resolveAttack(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any());
+        verify(ruleEngine, never()).evaluateAttack(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any());
         verify(characterStore, never()).save(any());
     }
 
@@ -137,7 +138,7 @@ class CombatCommandServiceTest {
         attacker.equipWeapon(weapon);
         when(characterStore.findFreshById("attacker")).thenReturn(Optional.of(attacker));
         when(characterStore.findFreshById("target")).thenReturn(Optional.of(target));
-        when(ruleEngine.resolveAttack(attacker, weapon, target, 12, random)).thenThrow(new IllegalStateException("Simulated failure"));
+        when(ruleEngine.evaluateAttack(attacker, weapon, target, 12, random)).thenThrow(new IllegalStateException("Simulated failure"));
 
         CombatCommandService service = new CombatCommandService(characterStore, ruleEngine, random);
 
@@ -146,6 +147,35 @@ class CombatCommandServiceTest {
 
         org.assertj.core.api.Assertions.assertThat(attacker.getTurnState().isStandardUsed()).isFalse();
         verify(characterStore, never()).save(any());
+    }
+
+    @Test
+    void allowsLethalSelfAttackWithoutRollingBackActionConsumption() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        RandomGenerator random = mock(RandomGenerator.class);
+        when(random.nextInt(1, 21)).thenReturn(20); // confirm critical if threatened
+        when(random.nextInt(1, 9)).thenReturn(8);  // max 1d8 roll
+
+        Character selfAttacker = new Character("self-hero", "Self Hero", 1, 16, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0);
+        Weapon greatsword = new Weapon(
+            "gs", "Greatsword +20", WeaponType.MELEE,
+            java.util.Map.of(com.themis.engine.domain.StatType.DAMAGE_ROLL, java.util.List.of(
+                new com.themis.engine.domain.Modifier(20, com.themis.engine.domain.ModifierType.UNTYPED,
+                    new com.themis.engine.domain.ModifierSource("gs", "Greatsword +20", com.themis.engine.domain.SourceType.ITEM))
+            )),
+            DiceRoll.parse("1d8"), 19, 2
+        );
+        selfAttacker.equipWeapon(greatsword);
+        when(characterStore.findFreshById("self-hero")).thenReturn(Optional.of(selfAttacker));
+
+        CombatCommandService service = new CombatCommandService(characterStore, new RuleEngine(), random);
+        AttackResult result = service.resolveAttack(new ResolveAttackCommand("self-hero", "self-hero", "gs", 18));
+
+        org.assertj.core.api.Assertions.assertThat(result.isHit()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(result.damageDealt()).isGreaterThanOrEqualTo(20);
+        org.assertj.core.api.Assertions.assertThat(selfAttacker.isDead()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(selfAttacker.getTurnState().isStandardUsed()).isTrue();
+        verify(characterStore).save(selfAttacker);
     }
 
     private Character character(String id, String name) {

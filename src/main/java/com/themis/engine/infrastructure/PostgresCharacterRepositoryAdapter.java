@@ -7,6 +7,8 @@ import com.themis.engine.domain.Character;
 import com.themis.engine.domain.*;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.OptimisticLockException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
@@ -27,6 +29,8 @@ import java.util.*;
  */
 @Component
 public class PostgresCharacterRepositoryAdapter implements CharacterStore {
+
+    private static final Logger log = LoggerFactory.getLogger(PostgresCharacterRepositoryAdapter.class);
 
     private final CharacterJpaRepository repository;
     private final ObjectMapper objectMapper;
@@ -136,14 +140,18 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
 
     private void evictCharacterCache(String characterId) {
         if (cacheManager != null && characterId != null) {
-            Cache cache = cacheManager.getCache("characters");
-            // Unwrap TransactionAwareCacheDecorator so eviction executes immediately
-            // even when the surrounding transaction is about to roll back.
-            if (cache instanceof TransactionAwareCacheDecorator decorator) {
-                cache = decorator.getTargetCache();
-            }
-            if (cache != null) {
-                cache.evictIfPresent(characterId);
+            try {
+                Cache cache = cacheManager.getCache("characters");
+                // Unwrap TransactionAwareCacheDecorator so eviction executes immediately
+                // even when the surrounding transaction is about to roll back.
+                if (cache instanceof TransactionAwareCacheDecorator decorator) {
+                    cache = decorator.getTargetCache();
+                }
+                if (cache != null) {
+                    cache.evictIfPresent(characterId);
+                }
+            } catch (RuntimeException cacheEx) {
+                log.warn("Failed to evict character '{}' from cache during rollback: {}", characterId, cacheEx.getMessage());
             }
         }
     }

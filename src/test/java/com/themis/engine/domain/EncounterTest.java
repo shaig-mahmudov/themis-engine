@@ -146,4 +146,70 @@ class EncounterTest {
         encounter.end();
         assertEquals(EncounterStatus.COMPLETED, encounter.getStatus());
     }
+
+    @Test
+    void testRemoveParticipantFromPendingActiveAndCompletedEncounters() {
+        // PENDING removal
+        Encounter pending = new Encounter("enc-pending", "Pending");
+        pending.addParticipant(new EncounterParticipant("c1", CombatantType.CHARACTER, "Valeros", null, null, 2));
+        pending.addParticipant(new EncounterParticipant("c2", CombatantType.CHARACTER, "Seoni", null, null, 4));
+        assertFalse(pending.removeParticipant("c1"));
+        assertEquals(1, pending.getParticipants().size());
+        assertThrows(ResourceNotFoundException.class, () -> pending.removeParticipant("missing"));
+
+        // ACTIVE removal cases:
+        // Sorted order: c3 (18), c2 (14), c1 (10) -> active index 0 (c3)
+        Encounter active = new Encounter("enc-active", "Active");
+        active.addParticipant(new EncounterParticipant("c1", CombatantType.CHARACTER, "Valeros", null, null, 0));
+        active.addParticipant(new EncounterParticipant("c2", CombatantType.CHARACTER, "Seoni", null, null, 0));
+        active.addParticipant(new EncounterParticipant("c3", CombatantType.CHARACTER, "Harsk", null, null, 0));
+        active.start(Map.of("c3", 18, "c2", 14, "c1", 10), RandomGenerator.getDefault(), id -> 0);
+
+        // Advance to c2 (index 1)
+        active.nextTurn();
+        assertEquals("c2", active.getActiveParticipant().orElseThrow().combatantId());
+
+        // Remove participant BEFORE active index (c3 at index 0) -> active stays c2 (index shifts to 0)
+        assertFalse(active.removeParticipant("c3"));
+        assertEquals(0, active.getActiveParticipantIndex());
+        assertEquals("c2", active.getActiveParticipant().orElseThrow().combatantId());
+
+        // Add another test encounter with 3 participants to test removing AFTER active index, AT active index mid-round, AT end of round, and last participant
+        Encounter active2 = new Encounter("enc-active-2", "Active 2");
+        active2.addParticipant(new EncounterParticipant("c1", CombatantType.CHARACTER, "A", null, null, 0));
+        active2.addParticipant(new EncounterParticipant("c2", CombatantType.CHARACTER, "B", null, null, 0));
+        active2.addParticipant(new EncounterParticipant("c3", CombatantType.CHARACTER, "C", null, null, 0));
+        active2.start(Map.of("c1", 18, "c2", 14, "c3", 10), RandomGenerator.getDefault(), id -> 0);
+
+        // Remove after active index (c3 at index 2 while active is c1 at 0)
+        assertFalse(active2.removeParticipant("c3"));
+        assertEquals(0, active2.getActiveParticipantIndex());
+        assertEquals("c1", active2.getActiveParticipant().orElseThrow().combatantId());
+
+        // Remove active participant mid-round (c1 at index 0 -> c2 becomes active at index 0)
+        assertTrue(active2.removeParticipant("c1"));
+        assertEquals(0, active2.getActiveParticipantIndex());
+        assertEquals(1, active2.getCurrentRound());
+        assertEquals("c2", active2.getActiveParticipant().orElseThrow().combatantId());
+
+        // Remove last participant -> active empty
+        assertFalse(active2.removeParticipant("c2"));
+        assertEquals(0, active2.getActiveParticipantIndex());
+        assertTrue(active2.getActiveParticipant().isEmpty());
+
+        // Removing active participant at end of round wraps index to 0 and increments round
+        Encounter activeWrap = new Encounter("enc-wrap", "Wrap");
+        activeWrap.addParticipant(new EncounterParticipant("c1", CombatantType.CHARACTER, "A", null, null, 0));
+        activeWrap.addParticipant(new EncounterParticipant("c2", CombatantType.CHARACTER, "B", null, null, 0));
+        activeWrap.start(Map.of("c1", 18, "c2", 10), RandomGenerator.getDefault(), id -> 0);
+        activeWrap.nextTurn(); // active is c2 at index 1, round 1
+        assertTrue(activeWrap.removeParticipant("c2"));
+        assertEquals(0, activeWrap.getActiveParticipantIndex());
+        assertEquals(2, activeWrap.getCurrentRound());
+        assertEquals("c1", activeWrap.getActiveParticipant().orElseThrow().combatantId());
+
+        // COMPLETED encounter rejects removal
+        activeWrap.end();
+        assertThrows(IllegalStateException.class, () -> activeWrap.removeParticipant("c1"));
+    }
 }

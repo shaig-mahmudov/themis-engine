@@ -1,5 +1,6 @@
 package com.themis.engine.application.encounter;
 
+import com.themis.engine.application.common.ReplayingRandom;
 import com.themis.engine.application.encounter.command.AddParticipantCommand;
 import com.themis.engine.application.encounter.command.StartEncounterCommand;
 import com.themis.engine.domain.Character;
@@ -33,6 +34,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.random.RandomGenerator;
 
 /**
@@ -88,12 +90,7 @@ public class EncounterCommandService {
     }
 
     public Encounter createEncounter(String name) {
-        Timer.Sample sample = Timer.start(meterRegistry);
-        String outcome = "error";
-        boolean recordFinalMetrics = true;
-        String prevEncounterId = MDC.get("encounterId");
-        RetryContext context = RetrySynchronizationManager.getContext();
-        try {
+        return executeObserved("create", null, null, () -> {
             if (name == null || name.isBlank()) {
                 throw new IllegalArgumentException("Encounter name cannot be null or blank");
             }
@@ -101,24 +98,10 @@ public class EncounterCommandService {
             MDC.put("encounterId", encounterId);
             Encounter encounter = new Encounter(encounterId, name);
             Encounter saved = encounterStore.save(encounter);
-            outcome = "success";
             meterRegistry.counter(METRIC_ENCOUNTER_CREATED).increment();
             log.info("Created encounter: encounterId={}, name={}", saved.getId(), saved.getName());
             return saved;
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
-            if (isRetryPending(context)) {
-                recordFinalMetrics = false;
-                recordRetry("create", context);
-            } else {
-                outcome = "conflict";
-            }
-            throw ex;
-        } finally {
-            if (recordFinalMetrics) {
-                sample.stop(meterRegistry.timer(METRIC_ENCOUNTER_TIME, "operation", "create", "outcome", outcome));
-            }
-            restoreMdc("encounterId", prevEncounterId);
-        }
+        });
     }
 
     public Encounter addParticipant(AddParticipantCommand command) {
@@ -134,20 +117,11 @@ public class EncounterCommandService {
         String manualName = command.name();
         Integer manualDexterityModifier = command.dexterityModifier();
 
-        Timer.Sample sample = Timer.start(meterRegistry);
-        String outcome = "error";
-        boolean recordFinalMetrics = true;
-        String prevEncounterId = MDC.get("encounterId");
-        String prevCharacterId = MDC.get("characterId");
-        if (encounterId != null && !encounterId.isBlank()) {
-            MDC.put("encounterId", encounterId);
-        }
-        if (combatantType == CombatantType.CHARACTER && combatantId != null && !combatantId.isBlank()) {
-            MDC.put("characterId", combatantId);
-        }
+        String mdcCharacterId = (combatantType == CombatantType.CHARACTER && combatantId != null && !combatantId.isBlank())
+            ? combatantId
+            : null;
 
-        RetryContext context = RetrySynchronizationManager.getContext();
-        try {
+        return executeObserved("add_participant", encounterId, mdcCharacterId, () -> {
             Encounter encounter = encounterStore.findFreshById(encounterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
             verifyExpectedVersion(encounter.getVersion(), expectedVersion);
@@ -180,24 +154,35 @@ public class EncounterCommandService {
 
             encounter.addParticipant(participant);
             Encounter saved = encounterStore.save(encounter);
-            outcome = "success";
             log.info("Added encounter participant: encounterId={}, combatantId={}, type={}", encounterId, combatantId, combatantType);
             return saved;
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
-            if (isRetryPending(context)) {
-                recordFinalMetrics = false;
-                recordRetry("add_participant", context);
-            } else {
-                outcome = "conflict";
-            }
-            throw ex;
-        } finally {
-            if (recordFinalMetrics) {
-                sample.stop(meterRegistry.timer(METRIC_ENCOUNTER_TIME, "operation", "add_participant", "outcome", outcome));
-            }
-            restoreMdc("encounterId", prevEncounterId);
-            restoreMdc("characterId", prevCharacterId);
+        });
+    }
+
+    public Encounter removeParticipant(String encounterId, String combatantId) {
+        return removeParticipant(encounterId, combatantId, null);
+    }
+
+    public Encounter removeParticipant(String encounterId, String combatantId, Long expectedVersion) {
+        if (encounterId == null || encounterId.isBlank()) {
+            throw new IllegalArgumentException("Encounter ID cannot be null or blank");
         }
+        if (combatantId == null || combatantId.isBlank()) {
+            throw new IllegalArgumentException("Combatant ID cannot be null or blank");
+        }
+        return executeObserved("remove_participant", encounterId, null, () -> {
+            Encounter encounter = encounterStore.findFreshById(encounterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
+            verifyExpectedVersion(encounter.getVersion(), expectedVersion);
+
+            boolean activeChanged = encounter.removeParticipant(combatantId);
+            if (activeChanged) {
+                triggerStartTurnIfCharacter(encounter);
+            }
+            Encounter saved = encounterStore.save(encounter);
+            log.info("Removed encounter participant: encounterId={}, combatantId={}, activeChanged={}", encounterId, combatantId, activeChanged);
+            return saved;
+        });
     }
 
     public Encounter startEncounter(StartEncounterCommand command) {
@@ -210,16 +195,7 @@ public class EncounterCommandService {
         String encounterId = command.encounterId();
         Map<String, Integer> manualRolls = command.manualRolls();
 
-        Timer.Sample sample = Timer.start(meterRegistry);
-        String outcome = "error";
-        boolean recordFinalMetrics = true;
-        String prevEncounterId = MDC.get("encounterId");
-        if (encounterId != null && !encounterId.isBlank()) {
-            MDC.put("encounterId", encounterId);
-        }
-
-        RetryContext context = RetrySynchronizationManager.getContext();
-        try {
+        return executeObserved("start", encounterId, null, () -> {
             Encounter encounter = encounterStore.findFreshById(encounterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
             verifyExpectedVersion(encounter.getVersion(), expectedVersion);
@@ -230,27 +206,19 @@ public class EncounterCommandService {
                 return character.getAttributeModifier(StatType.DEXTERITY);
             };
 
-            encounter.start(manualRolls, random, dexModLookup);
+            RandomGenerator activeRandom = ReplayingRandom.forRetryContext(
+                this.random,
+                RetrySynchronizationManager.getContext(),
+                "encounter.random.rolls"
+            );
+
+            encounter.start(manualRolls, activeRandom, dexModLookup);
             triggerStartTurnIfCharacter(encounter);
             Encounter saved = encounterStore.save(encounter);
-            outcome = "success";
             meterRegistry.counter(METRIC_ENCOUNTER_STARTED).increment();
             log.info("Started encounter: encounterId={}, participantCount={}", encounterId, saved.getParticipants().size());
             return saved;
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
-            if (isRetryPending(context)) {
-                recordFinalMetrics = false;
-                recordRetry("start", context);
-            } else {
-                outcome = "conflict";
-            }
-            throw ex;
-        } finally {
-            if (recordFinalMetrics) {
-                sample.stop(meterRegistry.timer(METRIC_ENCOUNTER_TIME, "operation", "start", "outcome", outcome));
-            }
-            restoreMdc("encounterId", prevEncounterId);
-        }
+        });
     }
 
     public Encounter nextTurn(String encounterId) {
@@ -258,16 +226,7 @@ public class EncounterCommandService {
     }
 
     public Encounter nextTurn(String encounterId, Long expectedVersion) {
-        Timer.Sample sample = Timer.start(meterRegistry);
-        String outcome = "error";
-        boolean recordFinalMetrics = true;
-        String prevEncounterId = MDC.get("encounterId");
-        if (encounterId != null && !encounterId.isBlank()) {
-            MDC.put("encounterId", encounterId);
-        }
-
-        RetryContext context = RetrySynchronizationManager.getContext();
-        try {
+        return executeObserved("next_turn", encounterId, null, () -> {
             Encounter encounter = encounterStore.findFreshById(encounterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
             verifyExpectedVersion(encounter.getVersion(), expectedVersion);
@@ -275,7 +234,6 @@ public class EncounterCommandService {
             encounter.nextTurn();
             triggerStartTurnIfCharacter(encounter);
             Encounter saved = encounterStore.save(encounter);
-            outcome = "success";
             meterRegistry.counter(METRIC_ENCOUNTER_TURN_ADVANCED).increment();
             log.info(
                 "Advanced encounter turn: encounterId={}, round={}, activeParticipant={}",
@@ -284,20 +242,7 @@ public class EncounterCommandService {
                 saved.getActiveParticipant().map(EncounterParticipant::combatantId).orElse("none")
             );
             return saved;
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
-            if (isRetryPending(context)) {
-                recordFinalMetrics = false;
-                recordRetry("next_turn", context);
-            } else {
-                outcome = "conflict";
-            }
-            throw ex;
-        } finally {
-            if (recordFinalMetrics) {
-                sample.stop(meterRegistry.timer(METRIC_ENCOUNTER_TIME, "operation", "next_turn", "outcome", outcome));
-            }
-            restoreMdc("encounterId", prevEncounterId);
-        }
+        });
     }
 
     public Encounter endEncounter(String encounterId) {
@@ -305,40 +250,17 @@ public class EncounterCommandService {
     }
 
     public Encounter endEncounter(String encounterId, Long expectedVersion) {
-        Timer.Sample sample = Timer.start(meterRegistry);
-        String outcome = "error";
-        boolean recordFinalMetrics = true;
-        String prevEncounterId = MDC.get("encounterId");
-        if (encounterId != null && !encounterId.isBlank()) {
-            MDC.put("encounterId", encounterId);
-        }
-
-        RetryContext context = RetrySynchronizationManager.getContext();
-        try {
+        return executeObserved("end", encounterId, null, () -> {
             Encounter encounter = encounterStore.findFreshById(encounterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
             verifyExpectedVersion(encounter.getVersion(), expectedVersion);
 
             encounter.end();
             Encounter saved = encounterStore.save(encounter);
-            outcome = "success";
             meterRegistry.counter(METRIC_ENCOUNTER_COMPLETED).increment();
             log.info("Completed encounter: encounterId={}, totalRounds={}", encounterId, saved.getCurrentRound());
             return saved;
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
-            if (isRetryPending(context)) {
-                recordFinalMetrics = false;
-                recordRetry("end", context);
-            } else {
-                outcome = "conflict";
-            }
-            throw ex;
-        } finally {
-            if (recordFinalMetrics) {
-                sample.stop(meterRegistry.timer(METRIC_ENCOUNTER_TIME, "operation", "end", "outcome", outcome));
-            }
-            restoreMdc("encounterId", prevEncounterId);
-        }
+        });
     }
 
     public boolean deleteEncounter(String encounterId) {
@@ -349,38 +271,62 @@ public class EncounterCommandService {
         if (encounterId == null || encounterId.isBlank()) {
             throw new IllegalArgumentException("Encounter ID cannot be null or blank");
         }
-        Timer.Sample sample = Timer.start(meterRegistry);
-        String outcome = "error";
-        boolean recordFinalMetrics = true;
-        String prevEncounterId = MDC.get("encounterId");
-        MDC.put("encounterId", encounterId);
-        RetryContext context = RetrySynchronizationManager.getContext();
-        try {
+        return executeObserved("delete", encounterId, null, () -> {
             Optional<Encounter> existing = encounterStore.findFreshById(encounterId);
             if (existing.isEmpty()) {
-                outcome = "not_found";
                 return false;
             }
             verifyExpectedVersion(existing.get().getVersion(), expectedVersion);
             boolean deleted = encounterStore.deleteById(encounterId);
-            outcome = deleted ? "success" : "not_found";
             if (deleted) {
                 log.info("Deleted encounter: encounterId={}", encounterId);
             }
             return deleted;
+        });
+    }
+
+    private <T> T executeObserved(
+        String operation,
+        String encounterId,
+        String characterId,
+        Supplier<T> action
+    ) {
+        Timer.Sample sample = Timer.start(meterRegistry);
+        String outcome = "error";
+        boolean recordFinalMetrics = true;
+
+        String prevEncounterId = MDC.get("encounterId");
+        String prevCharacterId = MDC.get("characterId");
+        if (encounterId != null && !encounterId.isBlank()) {
+            MDC.put("encounterId", encounterId);
+        }
+        if (characterId != null && !characterId.isBlank()) {
+            MDC.put("characterId", characterId);
+        }
+
+        RetryContext context = RetrySynchronizationManager.getContext();
+        try {
+            T result = action.get();
+            if (result instanceof Boolean bool) {
+                outcome = bool ? "success" : "not_found";
+            } else {
+                outcome = "success";
+            }
+            return result;
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
             if (isRetryPending(context)) {
                 recordFinalMetrics = false;
-                recordRetry("delete", context);
+                recordRetry(operation, context);
             } else {
                 outcome = "conflict";
             }
             throw ex;
         } finally {
             if (recordFinalMetrics) {
-                sample.stop(meterRegistry.timer(METRIC_ENCOUNTER_TIME, "operation", "delete", "outcome", outcome));
+                sample.stop(meterRegistry.timer(METRIC_ENCOUNTER_TIME, "operation", operation, "outcome", outcome));
             }
             restoreMdc("encounterId", prevEncounterId);
+            restoreMdc("characterId", prevCharacterId);
         }
     }
 

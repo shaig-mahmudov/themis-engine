@@ -3,7 +3,9 @@ package com.themis.engine.application.character;
 import com.themis.engine.application.character.command.ConfigureSpellcastingCommand;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
+import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.ResourceAlreadyExistsException;
+import com.themis.engine.domain.ResourceConflictException;
 import com.themis.engine.domain.StatType;
 import org.junit.jupiter.api.Test;
 
@@ -189,6 +191,30 @@ class CharacterApplicationServiceTest {
         assertThat(command.maxSlots()).containsExactly(3, 2, 0, 0, 0, 0, 0, 0, 0, 0);
         assertThatThrownBy(() -> command.maxSlots().set(0, 9))
             .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void deleteCharacterRejectsCharacterInNonCompletedEncounterAndSucceedsOtherwise() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        EncounterStore encounterStore = mock(EncounterStore.class);
+        Character hero = character("char-in-enc");
+        hero.restoreVersion(0L);
+
+        when(characterStore.findFreshById("char-in-enc")).thenReturn(Optional.of(hero));
+        when(encounterStore.existsNonCompletedEncounterWithCharacter("char-in-enc")).thenReturn(true);
+
+        CharacterCommandService service = new CharacterCommandService(characterStore, encounterStore, null);
+
+        assertThatThrownBy(() -> service.deleteCharacter("char-in-enc", 0L))
+            .isInstanceOf(ResourceConflictException.class)
+            .hasMessageContaining("char-in-enc");
+        verify(characterStore, never()).deleteById("char-in-enc");
+
+        when(encounterStore.existsNonCompletedEncounterWithCharacter("char-in-enc")).thenReturn(false);
+        when(characterStore.deleteById("char-in-enc")).thenReturn(true);
+
+        assertThat(service.deleteCharacter("char-in-enc", 0L)).isTrue();
+        verify(characterStore).deleteById("char-in-enc");
     }
 
     private Character character(String id) {

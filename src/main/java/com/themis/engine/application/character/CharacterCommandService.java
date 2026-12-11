@@ -6,9 +6,11 @@ import com.themis.engine.domain.Armor;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
 import com.themis.engine.domain.Condition;
+import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.EquippableItem;
 import com.themis.engine.domain.PreconditionFailedException;
 import com.themis.engine.domain.ResourceAlreadyExistsException;
+import com.themis.engine.domain.ResourceConflictException;
 import com.themis.engine.domain.SpellcastingFeature;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.Weapon;
@@ -59,15 +61,25 @@ public class CharacterCommandService {
     private static final Logger log = LoggerFactory.getLogger(CharacterCommandService.class);
 
     private final CharacterStore characterStore;
+    private final EncounterStore encounterStore;
     private final MeterRegistry meterRegistry;
 
     public CharacterCommandService(CharacterStore characterStore) {
-        this(characterStore, new SimpleMeterRegistry());
+        this(characterStore, null, new SimpleMeterRegistry());
+    }
+
+    public CharacterCommandService(CharacterStore characterStore, MeterRegistry meterRegistry) {
+        this(characterStore, null, meterRegistry);
     }
 
     @Autowired
-    public CharacterCommandService(CharacterStore characterStore, MeterRegistry meterRegistry) {
+    public CharacterCommandService(
+        CharacterStore characterStore,
+        EncounterStore encounterStore,
+        MeterRegistry meterRegistry
+    ) {
         this.characterStore = characterStore;
+        this.encounterStore = encounterStore;
         this.meterRegistry = meterRegistry != null ? meterRegistry : new SimpleMeterRegistry();
     }
 
@@ -99,6 +111,11 @@ public class CharacterCommandService {
                 return false;
             }
             verifyExpectedVersion(existing.get().getVersion(), expectedVersion);
+            if (encounterStore != null && encounterStore.existsNonCompletedEncounterWithCharacter(id)) {
+                throw new ResourceConflictException(
+                    "Cannot delete character '" + id + "' while participating in a pending or active encounter. Remove the participant or end the encounter first."
+                );
+            }
             boolean deleted = characterStore.deleteById(id);
             if (deleted) {
                 log.info("Deleted character: characterId={}", id);

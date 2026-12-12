@@ -338,4 +338,32 @@ class RuleEngineTest {
         assertEquals(8, target.getCurrentDamage());
         assertEquals(2, target.getCurrentHitPoints());
     }
+
+    @Test
+    void testWeaponRejectsExcessiveCriticalMultiplierAndEvaluateAttackAvoidsOverflow() {
+        assertThrows(IllegalArgumentException.class, () -> new Weapon(
+            "bad-crit", "Overcritted", WeaponType.MELEE, Map.of(),
+            DiceRoll.parse("1d8"), 20, Weapon.MAX_CRITICAL_MULTIPLIER + 1
+        ));
+
+        Weapon maxCritWeapon = new Weapon(
+            "max-crit", "Scythe x10", WeaponType.MELEE, Map.of(),
+            new DiceRoll(DiceRoll.MAX_DICE, DiceRoll.MAX_SIDES, DiceRoll.MAX_ABS_MODIFIER),
+            20, Weapon.MAX_CRITICAL_MULTIPLIER
+        );
+        Character highBonusAttacker = new Character(
+            "high-att", "Titan", 20,
+            1_000_000_000, 10, 10, 10, 10, 10,
+            100, 20, 10, 0, 0
+        );
+
+        var mockRng = mock(RandomGenerator.class);
+        when(mockRng.nextInt(1, 21)).thenReturn(20);
+        when(mockRng.nextInt(1, DiceRoll.MAX_SIDES + 1)).thenReturn(DiceRoll.MAX_SIDES);
+
+        AttackResult result = ruleEngine.evaluateAttack(highBonusAttacker, maxCritWeapon, target, 20, mockRng);
+        assertTrue(result.isHit());
+        assertTrue(result.isCritical());
+        assertEquals(Integer.MAX_VALUE, result.damageDealt());
+    }
 }

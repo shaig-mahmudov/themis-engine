@@ -69,7 +69,8 @@ Implemented in [`Character.java`](../src/main/java/com/themis/engine/domain/Char
 
 ## 5. Equipment, Weapons & Armor
 
-- **Upsert-by-ID:** Equipping an [`EquippableItem`](../src/main/java/com/themis/engine/domain/EquippableItem.java), [`Weapon`](../src/main/java/com/themis/engine/domain/Weapon.java), or [`Armor`](../src/main/java/com/themis/engine/domain/Armor.java) whose `id` is already equipped first unequips the previous entry with that `id` before applying the new modifiers. Unequipping an absent ID is a safe no-op.
+- **Upsert-by-ID:** Equipping an [`EquippableItem`](../src/main/java/com/themis/engine/domain/EquippableItem.java), [`Weapon`](../src/main/java/com/themis/engine/domain/Weapon.java), or [`Armor`](../src/main/java/com/themis/engine/domain/Armor.java) whose `id` is already equipped first unequips the previous entry with that `id` before applying the new modifiers. Unequipping an absent ID returns `false` and is a safe no-op without dirtying persistence versions.
+- **Weapon Bounds:** `DiceRoll` enforces `1`–`100` dice, `1`–`1000` sides, and `|modifier| <= 10000`; `Weapon` enforces `criticalThreatMin` `15`–`20` and `criticalMultiplier` `2`–`10`; damage totals use `long` arithmetic clamped to `[1, Integer.MAX_VALUE]`.
 - **Weapon Modifier Scoping:** When a `Weapon` is equipped, modifiers targeting `StatType.ATTACK_ROLL`, `StatType.BASE_ATTACK_BONUS`, or `StatType.DAMAGE_ROLL` are **scoped to that specific weapon** and are evaluated only when computing `getAttackBonusWith(weapon)` / `getDamageBonusWith(weapon)` during an attack with that weapon. Any other stat modifiers on a weapon (e.g., `ARMOR_CLASS` or `SAVES`) apply passively while equipped.
 
 ---
@@ -149,6 +150,7 @@ Implemented in [`Encounter.java`](../src/main/java/com/themis/engine/domain/Enco
   - Sorts participants by: `initiativeTotal` descending → `dexterityModifier` descending → `combatantId` ascending.
   - Sets `currentRound = 1`, `activeParticipantIndex = 0`, and invokes `character.startTurn()` if the first active participant is a `CHARACTER`.
 - **Advancing Turns (`ACTIVE` only):** Increments `activeParticipantIndex`, wraps to `0` and increments `currentRound` at the end of the participant list, and triggers `character.startTurn()` when the new active participant is a `CHARACTER`.
+- **Removing Participants (`PENDING` or `ACTIVE`):** Updates initiative order and turn index; if removing the final remaining participant from an `ACTIVE` encounter, the encounter transitions automatically to `COMPLETED` (while `PENDING` encounters remain `PENDING`).
 - **Ending:** Transitions `PENDING` or `ACTIVE` encounters to `COMPLETED` (calling `end()` on an already `COMPLETED` encounter throws `IllegalStateException`).
 
 ---

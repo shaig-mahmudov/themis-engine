@@ -18,6 +18,7 @@ import java.util.random.RandomGenerator;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -176,6 +177,38 @@ class CombatCommandServiceTest {
         org.assertj.core.api.Assertions.assertThat(selfAttacker.isDead()).isTrue();
         org.assertj.core.api.Assertions.assertThat(selfAttacker.getTurnState().isStandardUsed()).isTrue();
         verify(characterStore).save(selfAttacker);
+    }
+
+    @Test
+    void savesAttackerAndTargetInCanonicalIdOrderToPreventMutualDeadlocks() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        RuleEngine ruleEngine = mock(RuleEngine.class);
+        RandomGenerator random = mock(RandomGenerator.class);
+
+        Character alpha = character("alpha", "Alpha");
+        Character zeta = character("zeta", "Zeta");
+        Weapon weapon = new Weapon("wpn", "Sword", WeaponType.MELEE, java.util.Map.of(), DiceRoll.parse("1d8"), 19, 2);
+        alpha.equipWeapon(weapon);
+        zeta.equipWeapon(weapon);
+
+        when(characterStore.findFreshById("alpha")).thenReturn(Optional.of(alpha));
+        when(characterStore.findFreshById("zeta")).thenReturn(Optional.of(zeta));
+        when(ruleEngine.evaluateAttack(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            .thenReturn(new AttackResult(true, false, 15, 0, 4, "Hit"));
+
+        CombatCommandService service = new CombatCommandService(characterStore, ruleEngine, random);
+
+        // Direction 1: zeta attacks alpha -> must still save alpha before zeta
+        service.resolveAttack(new ResolveAttackCommand("zeta", "alpha", "wpn", 14));
+        var order1 = inOrder(characterStore);
+        order1.verify(characterStore).save(alpha);
+        order1.verify(characterStore).save(zeta);
+
+        // Direction 2: alpha attacks zeta -> also saves alpha before zeta
+        service.resolveAttack(new ResolveAttackCommand("alpha", "zeta", "wpn", 14));
+        var order2 = inOrder(characterStore);
+        order2.verify(characterStore).save(alpha);
+        order2.verify(characterStore).save(zeta);
     }
 
     private Character character(String id, String name) {

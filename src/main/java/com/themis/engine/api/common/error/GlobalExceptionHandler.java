@@ -10,8 +10,10 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -229,7 +231,13 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(error, HttpStatus.CONFLICT);
     }
 
-    @ExceptionHandler({OptimisticLockingFailureException.class, ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
+    @ExceptionHandler({
+        OptimisticLockingFailureException.class,
+        ObjectOptimisticLockingFailureException.class,
+        OptimisticLockException.class,
+        CannotAcquireLockException.class,
+        PessimisticLockingFailureException.class
+    })
     public ResponseEntity<ErrorResponse> handleOptimisticLocking(Exception ex) {
         ErrorResponse error = new ErrorResponse(
             LocalDateTime.now(),

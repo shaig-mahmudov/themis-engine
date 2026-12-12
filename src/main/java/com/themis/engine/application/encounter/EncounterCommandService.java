@@ -8,6 +8,7 @@ import com.themis.engine.domain.CharacterStore;
 import com.themis.engine.domain.CombatantType;
 import com.themis.engine.domain.Encounter;
 import com.themis.engine.domain.EncounterParticipant;
+import com.themis.engine.domain.EncounterStatus;
 import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.PreconditionFailedException;
 import com.themis.engine.domain.ResourceNotFoundException;
@@ -175,12 +176,18 @@ public class EncounterCommandService {
                 .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
             verifyExpectedVersion(encounter.getVersion(), expectedVersion);
 
+            boolean wasActive = encounter.getStatus() == EncounterStatus.ACTIVE;
             boolean activeChanged = encounter.removeParticipant(combatantId);
             if (activeChanged) {
                 triggerStartTurnIfCharacter(encounter);
             }
             Encounter saved = encounterStore.save(encounter);
-            log.info("Removed encounter participant: encounterId={}, combatantId={}, activeChanged={}", encounterId, combatantId, activeChanged);
+            if (wasActive && saved.getStatus() == EncounterStatus.COMPLETED) {
+                meterRegistry.counter(METRIC_ENCOUNTER_COMPLETED).increment();
+                log.info("Completed encounter after removing final participant: encounterId={}, totalRounds={}", encounterId, saved.getCurrentRound());
+            } else {
+                log.info("Removed encounter participant: encounterId={}, combatantId={}, activeChanged={}", encounterId, combatantId, activeChanged);
+            }
             return saved;
         });
     }

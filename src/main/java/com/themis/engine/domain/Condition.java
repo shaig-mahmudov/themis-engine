@@ -2,7 +2,6 @@ package com.themis.engine.domain;
 
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
 
 /**
  * Represents a status condition (e.g., Sickened, Shaken) that applies modifiers to character stats.
@@ -57,18 +56,5 @@ public record Condition(
 
     public Condition withDuration(Integer newDuration) {
         return new Condition(id, name, modifiers, newDuration, stackingGroup);
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        Condition condition = (Condition) o;
-        return id.equals(condition.id);
-    }
-
-    @Override
-    public int hashCode() {
-        return id.hashCode();
     }
 }

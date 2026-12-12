@@ -369,10 +369,8 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
             domain.setSpellcastingFeature(sf);
         }
 
-        // Apply damage after modifiers are set up to avoid incorrect clamping
-        if (entity.getCurrentDamage() > 0) {
-            domain.damage(entity.getCurrentDamage());
-        }
+        // Restore persisted damage directly without re-clamping against current CON modifiers
+        domain.restoreCurrentDamage(entity.getCurrentDamage());
 
         // Restore turn state
         domain.restoreVersion(entity.getVersion());

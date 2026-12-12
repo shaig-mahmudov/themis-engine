@@ -87,7 +87,7 @@ public class RuleEngine {
         }
 
         int multiplier = isCritical ? weapon.criticalMultiplier() : 1;
-        int damageSum = 0;
+        long damageSum = 0L;
         
         // Differentiate melee/ranged/finesse damage modifier scaling
         int damageAttrBonus = switch (weapon.type()) {
@@ -97,10 +97,10 @@ public class RuleEngine {
         int weaponDamageBonus = attacker.getDamageBonusWith(weapon);
         
         for (int i = 0; i < multiplier; i++) {
-            damageSum += weapon.damageRoll().roll(random) + damageAttrBonus + weaponDamageBonus;
+            damageSum += (long) weapon.damageRoll().roll(random) + damageAttrBonus + weaponDamageBonus;
         }
         
-        int damageDealt = Math.max(1, damageSum);
+        int damageDealt = (int) Math.clamp(damageSum, 1L, Integer.MAX_VALUE);
 
         String description;
         if (isCritical) {

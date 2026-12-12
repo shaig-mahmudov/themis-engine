@@ -119,4 +119,37 @@ class SecurityAndRateLimitTest {
                 .andExpect(jsonPath("$.paths['/api/combat/attack']").exists())
                 .andExpect(jsonPath("$.paths['/api/encounters']").exists());
     }
+
+    @Test
+    void testActuatorPrometheusEnforcesRateLimitWhileHealthAndPublicOpenApiRemainExempt() throws Exception {
+        String attackerIp = "198.51.100.88";
+
+        // 100 failed API-key brute-force attempts against /actuator/prometheus consume the IP bucket
+        for (int i = 0; i < 100; i++) {
+            mockMvc.perform(get("/actuator/prometheus")
+                    .header("X-API-KEY", "wrong-key-" + i)
+                    .header("X-Forwarded-For", attackerIp))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string(RateLimitFilter.HEADER_RATE_LIMIT_REMAINING, String.valueOf(99 - i)));
+        }
+
+        // 101st attempt is throttled with 429 Too Many Requests before reaching authentication
+        mockMvc.perform(get("/actuator/prometheus")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", attackerIp))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(RateLimitFilter.HEADER_RATE_LIMIT_REMAINING, "0"))
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+
+        // Public health and OpenAPI endpoints remain accessible without burning or checking the rate-limit bucket
+        mockMvc.perform(get("/actuator/health")
+                .header("X-Forwarded-For", attackerIp))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist(RateLimitFilter.HEADER_RATE_LIMIT_REMAINING));
+
+        mockMvc.perform(get("/v3/api-docs")
+                .header("X-Forwarded-For", attackerIp))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist(RateLimitFilter.HEADER_RATE_LIMIT_REMAINING));
+    }
 }

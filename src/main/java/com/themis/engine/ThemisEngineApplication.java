@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServic
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
 import org.springframework.retry.annotation.EnableRetry;
-import java.security.SecureRandom;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.random.RandomGenerator;
 
 @SpringBootApplication(exclude = { UserDetailsServiceAutoConfiguration.class })
@@ -20,6 +20,16 @@ public class ThemisEngineApplication {
 
 	@Bean
 	public RandomGenerator randomGenerator() {
-		return new SecureRandom();
+		return new RandomGenerator() {
+			@Override
+			public long nextLong() {
+				return ThreadLocalRandom.current().nextLong();
+			}
+
+			@Override
+			public int nextInt(int origin, int bound) {
+				return ThreadLocalRandom.current().nextInt(origin, bound);
+			}
+		};
 	}
 }

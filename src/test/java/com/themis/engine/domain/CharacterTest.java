@@ -489,4 +489,53 @@ class CharacterTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> fighter.rest());
         assertEquals("Cannot rest while dead", ex.getMessage());
     }
+
+    @Test
+    void testRestoreCurrentDamagePreservesPersistedDamageAbovePostDebuffThreshold() {
+        // Level 1 Fighter with CON 14 (+2): Base HP 10 -> Max HP 12, Death threshold -14
+        fighter.restoreCurrentDamage(30);
+        assertEquals(30, fighter.getCurrentDamage());
+        assertEquals(-18, fighter.getCurrentHitPoints());
+        assertTrue(fighter.isDead());
+
+        assertThrows(IllegalArgumentException.class, () -> fighter.restoreCurrentDamage(-1));
+    }
+
+    @Test
+    void testUnequipAndRemoveConditionReturnChangeFlag() {
+        EquippableItem ring = new EquippableItem("ring-1", "Ring", Map.of());
+        Weapon sword = new Weapon("sword-1", "Sword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2);
+        Armor armor = new Armor("armor-1", "Leather", Map.of(), 6);
+        Condition cond = new Condition("cond-1", "Shaken", Map.of(), 2, null);
+
+        assertFalse(fighter.unequipItemById("ring-1"));
+        assertFalse(fighter.unequipWeaponById("sword-1"));
+        assertFalse(fighter.unequipArmorById("armor-1"));
+        assertFalse(fighter.removeConditionById("cond-1"));
+
+        fighter.equip(ring);
+        fighter.equipWeapon(sword);
+        fighter.equipArmor(armor);
+        fighter.applyCondition(cond);
+
+        assertTrue(fighter.unequipItemById("ring-1"));
+        assertFalse(fighter.unequipItemById("ring-1"));
+        assertTrue(fighter.unequipWeaponById("sword-1"));
+        assertFalse(fighter.unequipWeaponById("sword-1"));
+        assertTrue(fighter.unequipArmorById("armor-1"));
+        assertFalse(fighter.unequipArmorById("armor-1"));
+        assertTrue(fighter.removeConditionById("cond-1"));
+        assertFalse(fighter.removeConditionById("cond-1"));
+    }
+
+    @Test
+    void testConditionRecordUsesFullValueEquality() {
+        Condition round2 = new Condition("cond-1", "Shaken", Map.of(), 2, "fear");
+        Condition round2Copy = new Condition("cond-1", "Shaken", Map.of(), 2, "fear");
+        Condition round1 = round2.withDuration(1);
+
+        assertEquals(round2, round2Copy);
+        assertEquals(round2.hashCode(), round2Copy.hashCode());
+        assertNotEquals(round2, round1);
+    }
 }

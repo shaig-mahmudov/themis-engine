@@ -14,6 +14,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 
+import java.time.Duration;
 import java.util.List;
 
 @Configuration
@@ -35,6 +36,12 @@ public class SecurityConfiguration {
     @Value("${themis.rate-limit.max-clients:10000}")
     private int maxRateLimitClients;
 
+    @Value("${themis.rate-limit.capacity:100}")
+    private int rateLimitCapacity;
+
+    @Value("${themis.rate-limit.refill-period:1m}")
+    private Duration rateLimitRefillPeriod;
+
     @Value("${themis.rate-limit.store:memory}")
     private String rateLimitStore;
 
@@ -43,13 +50,17 @@ public class SecurityConfiguration {
 
     @Bean
     public RateLimitBackend rateLimitBackend(ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
-        InMemoryRateLimitBackend localFallback = new InMemoryRateLimitBackend(maxRateLimitClients);
+        InMemoryRateLimitBackend localFallback = new InMemoryRateLimitBackend(
+            maxRateLimitClients,
+            rateLimitCapacity,
+            rateLimitRefillPeriod
+        );
         if ("redis".equalsIgnoreCase(rateLimitStore)) {
             StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
             if (redisTemplate == null) {
                 throw new IllegalStateException("themis.rate-limit.store=redis requires a configured StringRedisTemplate");
             }
-            return new RedisRateLimitBackend(redisTemplate, localFallback);
+            return new RedisRateLimitBackend(redisTemplate, localFallback, rateLimitCapacity, rateLimitRefillPeriod);
         }
         if (!"memory".equalsIgnoreCase(rateLimitStore)) {
             throw new IllegalStateException("Unsupported themis.rate-limit.store value: " + rateLimitStore);
@@ -91,7 +102,15 @@ public class SecurityConfiguration {
             })
             .addFilterBefore(new ApiKeyAuthFilter(apiKey, objectMapper, openApiEnabled), UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(
-                new RateLimitFilter(rateLimitBackend, trustForwardedHeaders, trustedProxyHops, objectMapper),
+                new RateLimitFilter(
+                    rateLimitBackend,
+                    trustForwardedHeaders,
+                    trustedProxyHops,
+                    objectMapper,
+                    openApiEnabled,
+                    rateLimitCapacity,
+                    rateLimitRefillPeriod
+                ),
                 ApiKeyAuthFilter.class
             );
 

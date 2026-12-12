@@ -66,6 +66,7 @@ class CharacterApplicationServiceTest {
     void removeConditionCallsRemoveConditionByIdAndSaves() {
         CharacterStore characterStore = mock(CharacterStore.class);
         Character character = mock(Character.class);
+        when(character.removeConditionById("cond-1")).thenReturn(true);
         when(characterStore.findFreshById("character-1")).thenReturn(Optional.of(character));
         when(characterStore.save(character)).thenReturn(character);
 
@@ -74,6 +75,23 @@ class CharacterApplicationServiceTest {
         assertThat(result).containsSame(character);
         verify(character).removeConditionById("cond-1");
         verify(characterStore).save(character);
+    }
+
+    @Test
+    void unequipAndRemoveConditionSkipSaveWhenTargetIdNotPresent() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        Character character = character("character-1");
+        character.restoreVersion(3L);
+        when(characterStore.findFreshById("character-1")).thenReturn(Optional.of(character));
+
+        CharacterCommandService service = new CharacterCommandService(characterStore);
+
+        assertThat(service.unequipItem("character-1", "missing-item", 3L)).containsSame(character);
+        assertThat(service.unequipWeapon("character-1", "missing-weapon", 3L)).containsSame(character);
+        assertThat(service.unequipArmor("character-1", "missing-armor", 3L)).containsSame(character);
+        assertThat(service.removeCondition("character-1", "missing-cond", 3L)).containsSame(character);
+
+        verify(characterStore, never()).save(org.mockito.ArgumentMatchers.any());
     }
 
     @Test

@@ -192,10 +192,16 @@ class EncounterTest {
         assertEquals(1, active2.getCurrentRound());
         assertEquals("c2", active2.getActiveParticipant().orElseThrow().combatantId());
 
-        // Remove last participant -> active empty
+        // Remove last participant -> transitions ACTIVE encounter to COMPLETED
         assertFalse(active2.removeParticipant("c2"));
         assertEquals(0, active2.getActiveParticipantIndex());
+        assertEquals(EncounterStatus.COMPLETED, active2.getStatus());
         assertTrue(active2.getActiveParticipant().isEmpty());
+
+        // Removing final participant from PENDING encounter keeps it PENDING
+        pending.removeParticipant("c2");
+        assertTrue(pending.getParticipants().isEmpty());
+        assertEquals(EncounterStatus.PENDING, pending.getStatus());
 
         // Removing active participant at end of round wraps index to 0 and increments round
         Encounter activeWrap = new Encounter("enc-wrap", "Wrap");

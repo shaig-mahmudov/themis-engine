@@ -38,8 +38,8 @@ Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/
 - **Credentials:** Disabled (`allowCredentials = false`), `maxAge = 3600` seconds.
 
 ### Rate Limiting
-[`RateLimitFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/RateLimitFilter.java) applies a per-client-IP limit of **100 requests per minute** on `/api/**` routes:
-- Every `/api/**` response includes `X-RateLimit-Remaining: <remainingTokens>`.
+[`RateLimitFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/RateLimitFilter.java) applies a per-client-IP limit (default **100 requests per minute**, configurable via `THEMIS_RATE_LIMIT_CAPACITY` and `THEMIS_RATE_LIMIT_REFILL_PERIOD`) across all protected routes (`/api/**`, `/actuator/prometheus`, and OpenAPI routes when `THEMIS_OPENAPI_ENABLED=false`), sharing the same public exemptions as `ApiKeyAuthFilter`:
+- Every rate-limited response includes `X-RateLimit-Remaining: <remainingTokens>`.
 - Exceeding the limit returns `429 Too Many Requests` with `Retry-After: <seconds>` and a JSON error body.
 
 ---
@@ -66,7 +66,7 @@ All three application command services (`CharacterCommandService`, `CombatComman
 | --- | --- | --- |
 | `GET /api/characters/{id}`, `GET /api/encounters/{id}` | Yes | Read-only, cached in Redis. |
 | Upsert-by-ID (`equip-item`, `equip-weapon`, `equip-armor`, `apply-condition`, `configureSpellcasting`) | Yes (with `If-Match`) | Re-applying the same ID replaces the existing entry rather than duplicating it. |
-| Removal / Deletion (`unequip-*`, `DELETE .../items\|weapons\|armors\|conditions`, `DELETE /characters/{id}`, `DELETE /encounters/{id}`) | Yes (with `If-Match` or expecting `404` on already-deleted aggregates) | Unequipping/removing a missing sub-item ID is a no-op; deleting a missing aggregate returns `404`. |
+| Removal / Deletion (`unequip-*`, `DELETE .../items\|weapons\|armors\|conditions`, `DELETE /characters/{id}`, `DELETE /encounters/{id}`) | Yes (with `If-Match` or expecting `404` on already-deleted aggregates) | Unequipping/removing a missing sub-item ID is a no-op that preserves the existing aggregate `version`/`ETag` without writing to the database; deleting a missing aggregate returns `404`. |
 | State-advancing mutations (`damage`, `heal`, `consume-action`, `consume-slot`, `start-turn`, `rest`, `POST /api/encounters/{id}/next-turn`, `POST /api/combat/attack`) | **No** (unless guarded by `If-Match` where supported) | Retrying without `If-Match` after an ambiguous network failure can apply damage, advance turns, or consume slots/actions twice. `POST /api/combat/attack` has no `If-Match` or idempotency-key support yet. |
 
 ### Duplicate ID Behavior
@@ -124,7 +124,7 @@ Implemented in [`EncounterController.java`](../src/main/java/com/themis/engine/a
 | `GET` | `/api/encounters/{id}` | — | No | `200 OK` | `400`, `404` |
 | `DELETE` | `/api/encounters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/participants` | `AddParticipantRequest` | Optional | `200 OK` | `400` (not `PENDING`, duplicate `combatantId`, missing non-character `name`), `404` (encounter or `CHARACTER` missing), `409`, `412` |
-| `DELETE` | `/api/encounters/{id}/participants/{combatantId}` | — | Optional | `200 OK` | `400` (`COMPLETED` encounter), `404` (encounter or participant missing), `409`, `412` |
+| `DELETE` | `/api/encounters/{id}/participants/{combatantId}` | — | Optional | `200 OK` | `400` (`COMPLETED` encounter), `404` (encounter or participant missing), `409`, `412` (removing the final participant from an `ACTIVE` encounter auto-completes it to `COMPLETED`) |
 | `POST` | `/api/encounters/{id}/start` | Optional `StartEncounterRequest` | Optional | `200 OK` | `400` (not `PENDING`, empty participants, invalid manual roll), `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/next-turn` | — | Optional | `200 OK` | `400` (not `ACTIVE`), `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/end` | — | Optional | `200 OK` | `400` (already `COMPLETED`), `404`, `409`, `412` |
@@ -154,8 +154,8 @@ All equipment, weapon, armor, and condition `modifiers` maps use `Map<StatType, 
 ```
 
 Constraints:
-- `ModifierDto`: `value` (`int`), `type` (`@NotNull ModifierType`), `source` (`@NotNull @Valid ModifierSourceDto`).
-- `ModifierSourceDto`: `id` (`@NotBlank`), `name` (`@NotBlank`), `type` (`@NotNull SourceType`).
+- `ModifierDto`: `value` (`int`, `-1000`–`1000`), `type` (`@NotNull ModifierType`), `source` (`@NotNull @Valid ModifierSourceDto`).
+- `ModifierSourceDto`: `id` (`@NotBlank @Size(max = 255)`), `name` (`@NotBlank @Size(max = 255)`), `type` (`@NotNull SourceType`).
 
 ### Character Requests
 
@@ -178,7 +178,7 @@ Constraints:
   "baseWill": 1
 }
 ```
-Validation: `id`, `name` `@NotBlank`; `level`, `baseStr`–`baseCha`, `baseHitPoints` `@Min(1)`; `baseAttackBonus`, `baseFortitude`, `baseReflex`, `baseWill` `@Min(0)`.
+Validation: `id`, `name` `@NotBlank @Size(max = 255)`; `level` `1`–`40`; `baseStr`–`baseCha` `1`–`100`; `baseHitPoints` `1`–`10000`; `baseAttackBonus`, `baseFortitude`, `baseReflex`, `baseWill` `0`–`100`.
 
 #### `EquipItemRequest`
 ```json
@@ -196,7 +196,7 @@ Validation: `id`, `name` `@NotBlank`; `level`, `baseStr`–`baseCha`, `baseHitPo
   }
 }
 ```
-Validation: `id`, `name` `@NotBlank`; `modifiers` entries validate non-null `StatType`, non-null list, and non-null `@Valid ModifierDto` elements (top-level `modifiers` map may be null or empty).
+Validation: `id`, `name` `@NotBlank @Size(max = 255)`; `modifiers` map (`max = 32` entries, each list `max = 64`) validates non-null `StatType`, non-null list, and non-null `@Valid ModifierDto` elements (top-level `modifiers` map may be null or empty).
 
 #### `EquipWeaponRequest`
 ```json
@@ -225,7 +225,7 @@ Validation: `id`, `name` `@NotBlank`; `modifiers` entries validate non-null `Sta
   "criticalMultiplier": 2
 }
 ```
-Validation: `id`, `name` `@NotBlank`; `type` `@NotNull WeaponType` (`MELEE`, `RANGED`, `FINESSE`); `damageRoll` `@NotBlank` matching `^\s*(?:[1-9]\d*)?\s*d\s*[1-9]\d*(?:\s*[+-]\s*\d+)?\s*$`; `criticalThreatMin` `15`–`20`; `criticalMultiplier` `>= 2`.
+Validation: `id`, `name` `@NotBlank @Size(max = 255)`; `type` `@NotNull WeaponType` (`MELEE`, `RANGED`, `FINESSE`); `modifiers` (`max = 32` stats, `max = 64` per stat); `damageRoll` `@NotBlank @Size(max = 50)` matching `^\s*(?:[1-9]\d*)?\s*d\s*[1-9]\d*(?:\s*[+-]\s*\d+)?\s*$` (domain limits: `1`–`100` dice, `1`–`1000` sides, `|modifier| <= 10000`); `criticalThreatMin` `15`–`20`; `criticalMultiplier` `2`–`10`.
 
 #### `EquipArmorRequest`
 ```json
@@ -244,7 +244,7 @@ Validation: `id`, `name` `@NotBlank`; `type` `@NotNull WeaponType` (`MELEE`, `RA
   "maxDexterityBonus": 4
 }
 ```
-Validation: `id`, `name` `@NotBlank`; `maxDexterityBonus` nullable (`>= 0` when provided).
+Validation: `id`, `name` `@NotBlank @Size(max = 255)`; `modifiers` (`max = 32` stats, `max = 64` per stat); `maxDexterityBonus` nullable (`0`–`100` when provided).
 
 #### `ApplyConditionRequest`
 ```json
@@ -264,7 +264,7 @@ Validation: `id`, `name` `@NotBlank`; `maxDexterityBonus` nullable (`>= 0` when 
   "stackingGroup": "fear"
 }
 ```
-Validation: `id`, `name` `@NotBlank`; `durationRounds` nullable (`>= 1` when provided); `stackingGroup` optional. Note: the domain `Condition` record normalizes modifier sources to `SourceType.CONDITION` using `stackingGroup` (if non-blank) or `id`/`name`.
+Validation: `id`, `name` `@NotBlank @Size(max = 255)`; `modifiers` (`max = 32` stats, `max = 64` per stat); `durationRounds` nullable (`1`–`10000` when provided); `stackingGroup` optional (`max = 255`). Note: the domain `Condition` record normalizes modifier sources to `SourceType.CONDITION` using `stackingGroup` (if non-blank) or `id`/`name`.
 
 #### `ConfigureSpellcastingRequest`
 ```json
@@ -274,7 +274,7 @@ Validation: `id`, `name` `@NotBlank`; `durationRounds` nullable (`>= 1` when pro
   "maxSlots": [4, 3, 2, 1, 0, 0, 0, 0, 0, 0]
 }
 ```
-Validation: `casterLevel >= 1`; `castingAttribute` `@NotBlank` (parsed case-insensitively to a core ability `StatType`); `maxSlots` `@NotNull @Size(min = 10, max = 10)` with non-null entries `>= 0` (levels `0` through `9`).
+Validation: `casterLevel` `1`–`40`; `castingAttribute` `@NotBlank @Size(max = 50)` (parsed case-insensitively to a core ability `StatType`); `maxSlots` `@NotNull @Size(min = 10, max = 10)` with non-null entries `0`–`100` (levels `0` through `9`).
 
 ### Character Response (`CharacterResponse`)
 
@@ -327,7 +327,7 @@ When `spellcasting` is configured, it contains `{ "casterLevel": 5, "castingAttr
   "d20Roll": 19
 }
 ```
-Validation: `attackerId`, `targetId`, `weaponId` `@NotBlank`; `d20Roll` optional (`1`–`20`; when omitted, the server rolls `1d20` using `RandomGenerator`).
+Validation: `attackerId`, `targetId`, `weaponId` `@NotBlank @Size(max = 255)`; `d20Roll` optional (`1`–`20`; when omitted, the server rolls `1d20` using `RandomGenerator`). Combat persistence saves combatants in canonical ID order and retries transient optimistic/pessimistic lock conflicts (`409 Conflict` if exhausted).
 
 #### `AttackResponse`
 ```json
@@ -371,7 +371,7 @@ Validation: `attackerId`, `targetId`, `weaponId` `@NotBlank`; `d20Roll` optional
   }
 }
 ```
-Validation: map keys `@NotBlank`, values `@NotNull @Min(1) @Max(20)`. Participants omitted from `manualRolls` roll `1d20` automatically.
+Validation: map size `max = 256`, map keys `@NotBlank @Size(max = 255)`, values `@NotNull @Min(1) @Max(20)`. Participants omitted from `manualRolls` roll `1d20` automatically.
 
 #### `EncounterResponse`
 ```json
@@ -445,5 +445,5 @@ All REST errors from [`GlobalExceptionHandler.java`](../src/main/java/com/themis
 | `404 Not Found` | `ResourceNotFoundException` or missing aggregate (`Optional.empty()`) | Note: `GET`/`DELETE` and `CharacterController` empty `Optional`s return `404` with empty body; `ResourceNotFoundException` (combat/encounter commands) returns `ErrorResponse`. |
 | `409 Conflict` | `ResourceAlreadyExistsException`, `ResourceConflictException` (e.g., deleting a character in a pending/active encounter), `DataIntegrityViolationException`, exhausted optimistic-lock retries (`OptimisticLockingFailureException`, `ObjectOptimisticLockingFailureException`, `OptimisticLockException`) | — |
 | `412 Precondition Failed` | `PreconditionFailedException` (`If-Match` version does not match current aggregate version) | Message includes expected vs. actual version. |
-| `429 Too Many Requests` | Client IP exceeds 100 requests/minute on `/api/**` | Includes `Retry-After` and `X-RateLimit-Remaining: 0` headers. |
+| `429 Too Many Requests` | Client IP exceeds configured rate limit (default `100` requests/minute) on protected routes | Includes `Retry-After` and `X-RateLimit-Remaining: 0` headers. |
 | `500 Internal Server Error` | Unhandled server exception | Logs full stack trace with a generated UUID; returns sanitized message and `details: ["correlationId=<uuid>"]`. |

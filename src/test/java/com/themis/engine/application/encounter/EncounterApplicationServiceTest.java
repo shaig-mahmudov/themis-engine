@@ -210,4 +210,26 @@ class EncounterApplicationServiceTest {
         assertThat(seoni.getTurnState().isStandardUsed()).isFalse();
         verify(characterStore).save(seoni);
     }
+
+    @Test
+    void removeFinalParticipantFromActiveEncounterAutoCompletesAndRecordsMetric() {
+        EncounterStore encounterStore = mock(EncounterStore.class);
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        Encounter encounter = new Encounter("encounter-auto-end", "Skirmish");
+        encounter.addParticipant(new com.themis.engine.domain.EncounterParticipant(
+            "lair-1", CombatantType.LAIR_ACTION, "Falling Rocks", null, null, 0
+        ));
+        encounter.start(Map.of("lair-1", 10), RandomGenerator.getDefault(), id -> 0);
+
+        when(encounterStore.findFreshById("encounter-auto-end")).thenReturn(Optional.of(encounter));
+        when(encounterStore.save(encounter)).thenReturn(encounter);
+
+        EncounterCommandService service = new EncounterCommandService(
+            encounterStore, mock(CharacterStore.class), mock(RandomGenerator.class), registry
+        );
+
+        Encounter result = service.removeParticipant("encounter-auto-end", "lair-1");
+        assertThat(result.getStatus()).isEqualTo(EncounterStatus.COMPLETED);
+        assertThat(registry.counter(EncounterCommandService.METRIC_ENCOUNTER_COMPLETED).count()).isEqualTo(1.0);
+    }
 }

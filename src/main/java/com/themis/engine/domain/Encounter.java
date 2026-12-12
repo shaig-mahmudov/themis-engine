@@ -100,7 +100,8 @@ public class Encounter implements java.io.Serializable {
      * Removes a participant from the encounter by combatant ID.
      * Allowed in PENDING and ACTIVE encounters; disallowed in COMPLETED encounters.
      * When removing from an ACTIVE encounter, adjusts the active turn pointer and round
-     * as needed.
+     * as needed, and automatically transitions the encounter to COMPLETED if the final
+     * remaining participant is removed (PENDING encounters remain PENDING when emptied).
      *
      * @param combatantId the combatant ID to remove
      * @return true if the active participant changed in an ACTIVE encounter (so the caller
@@ -133,6 +134,7 @@ public class Encounter implements java.io.Serializable {
 
         if (participants.isEmpty()) {
             activeParticipantIndex = 0;
+            status = EncounterStatus.COMPLETED;
             return false;
         }
 

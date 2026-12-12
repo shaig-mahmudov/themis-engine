@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.retry.annotation.EnableRetry;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
@@ -132,5 +133,41 @@ public class CombatCommandServiceRetryTest {
             "service", "combat",
             "operation", "resolve_attack"
         ).count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void shouldRetryCannotAcquireLockExceptionAndReplaySameRandomSequence() {
+        Weapon weapon = new Weapon("weapon", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2);
+
+        when(characterStore.findFreshById("attacker")).thenAnswer(invocation -> {
+            Character freshAttacker = new Character("attacker", "Attacker", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0);
+            freshAttacker.equipWeapon(weapon);
+            return Optional.of(freshAttacker);
+        });
+        when(characterStore.findFreshById("target")).thenAnswer(invocation ->
+            Optional.of(new Character("target", "Target", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0))
+        );
+
+        when(randomGenerator.nextInt(1, 21)).thenReturn(15);
+        when(randomGenerator.nextInt(1, 9)).thenReturn(6);
+
+        when(characterStore.save(any(Character.class)))
+            .thenThrow(new CannotAcquireLockException("deadlock detected"))
+            .thenAnswer(inv -> inv.getArgument(0));
+
+        AttackResult result = combatCommandService.resolveAttack(
+            new ResolveAttackCommand("attacker", "target", "weapon", null)
+        );
+
+        assertThat(result.isHit()).isTrue();
+        assertThat(result.damageDealt()).isEqualTo(8);
+        verify(randomGenerator, times(1)).nextInt(1, 21);
+        verify(randomGenerator, times(1)).nextInt(1, 9);
+        assertThat(meterRegistry.counter(
+            CombatCommandService.METRIC_OPTIMISTIC_LOCK_RETRY,
+            "service", "combat",
+            "operation", "resolve_attack"
+        ).count()).isEqualTo(1.0);
+        assertThat(meterRegistry.counter(CombatCommandService.METRIC_ATTACK_COUNT, "outcome", "hit").count()).isEqualTo(1.0);
     }
 }

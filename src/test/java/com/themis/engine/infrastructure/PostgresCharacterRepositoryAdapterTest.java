@@ -352,6 +352,34 @@ class PostgresCharacterRepositoryAdapterTest {
         assertTrue(characterStore.findById("fresh-char-1").isEmpty());
     }
 
+    @Test
+    void testReloadPreservesPersistedDamageAfterConstitutionBuffRemoved() {
+        // Level 5, base HP 30, CON 10 (+0) -> unbuffed Max HP = 30
+        Character hero = new Character(
+            "con-loss-hero", "Valeros", 5,
+            14, 12, 10, 10, 10, 10,
+            30, 5, 4, 2, 1
+        );
+        EquippableItem conBelt = new EquippableItem(
+            "belt-con-4",
+            "Belt of Mighty Constitution +4",
+            Map.of(StatType.CONSTITUTION, List.of(
+                new Modifier(4, ModifierType.ENHANCEMENT, new ModifierSource("belt-con-4", "Belt +4", SourceType.ITEM))
+            ))
+        );
+        hero.equip(conBelt); // Max HP 40, CON 14 -> max damage 54
+        hero.damage(50);     // HP -10 (unconscious, not dead)
+        hero.unequip(conBelt); // Max HP drops to 30, CON 10 -> HP -20 (dead), currentDamage stays 50
+
+        characterStore.save(hero);
+        evictAndClear("con-loss-hero");
+
+        Character reloaded = characterStore.findFreshById("con-loss-hero").orElseThrow();
+        assertEquals(50, reloaded.getCurrentDamage());
+        assertEquals(-20, reloaded.getCurrentHitPoints());
+        assertTrue(reloaded.isDead());
+    }
+
     private void evictAndClear(String characterId) {
         entityManager.flush();
         entityManager.clear();

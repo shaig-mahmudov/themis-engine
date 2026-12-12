@@ -28,8 +28,8 @@ Repository snapshot metrics:
 
 | Measure | Count |
 | --- | ---: |
-| Main Java source files | 95 |
-| Test Java source files | 34 |
+| Main Java source files | 100 |
+| Test Java source files | 36 |
 | REST endpoint methods | 30 |
 | Flyway migrations | 8 (7 SQL, 1 Java) |
 | Standalone ADRs | 5 |

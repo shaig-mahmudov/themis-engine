@@ -18,6 +18,7 @@ public record Weapon(
     int criticalMultiplier
 ) implements java.io.Serializable {
     private static final long serialVersionUID = 1L;
+    public static final int MAX_CRITICAL_MULTIPLIER = 10;
 
     public Weapon {
         if (id == null || id.isBlank()) {
@@ -35,8 +36,8 @@ public record Weapon(
         if (criticalThreatMin < 15 || criticalThreatMin > 20) {
             throw new IllegalArgumentException("Critical threat minimum must be between 15 and 20");
         }
-        if (criticalMultiplier < 2) {
-            throw new IllegalArgumentException("Critical multiplier must be at least 2");
+        if (criticalMultiplier < 2 || criticalMultiplier > MAX_CRITICAL_MULTIPLIER) {
+            throw new IllegalArgumentException("Critical multiplier must be between 2 and " + MAX_CRITICAL_MULTIPLIER);
         }
         
         // Deep copy the map structure to ensure lists are also immutable

@@ -18,7 +18,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.retry.RetryContext;
 import org.springframework.retry.annotation.Backoff;
@@ -39,7 +41,9 @@ import java.util.random.RandomGenerator;
     retryFor = {
         OptimisticLockingFailureException.class,
         ObjectOptimisticLockingFailureException.class,
-        OptimisticLockException.class
+        OptimisticLockException.class,
+        CannotAcquireLockException.class,
+        PessimisticLockingFailureException.class
     },
     maxAttempts = CombatCommandService.MAX_RETRY_ATTEMPTS,
     backoff = @Backoff(delay = 50, maxDelay = 100, multiplier = 2.0)
@@ -153,9 +157,15 @@ public class CombatCommandService {
                 target.damage(result.damageDealt());
             }
 
-            characterStore.save(attacker);
-            if (target != attacker) {
+            // Acquire row UPDATE locks in canonical ID order to prevent AB/BA deadlocks on mutual attacks
+            if (target == attacker) {
+                characterStore.save(attacker);
+            } else if (attacker.getId().compareTo(target.getId()) <= 0) {
+                characterStore.save(attacker);
                 characterStore.save(target);
+            } else {
+                characterStore.save(target);
+                characterStore.save(attacker);
             }
 
             outcome = result.isCritical() ? "critical" : (result.isHit() ? "hit" : "miss");
@@ -164,12 +174,12 @@ public class CombatCommandService {
                 attackerId, targetId, weaponId, outcome, result.attackRoll(), result.damageDealt()
             );
             return result;
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+        } catch (OptimisticLockingFailureException | OptimisticLockException | PessimisticLockingFailureException ex) {
             boolean willRetry = context != null && (context.getRetryCount() + 1) < MAX_RETRY_ATTEMPTS;
             if (willRetry) {
                 recordFinalMetrics = false;
                 meterRegistry.counter(METRIC_OPTIMISTIC_LOCK_RETRY, "service", "combat", "operation", "resolve_attack").increment();
-                log.debug("Optimistic lock conflict during resolveAttack (attempt {}), retrying", context.getRetryCount() + 1);
+                log.debug("Lock conflict during resolveAttack (attempt {}), retrying", context.getRetryCount() + 1);
             } else {
                 outcome = "conflict";
             }

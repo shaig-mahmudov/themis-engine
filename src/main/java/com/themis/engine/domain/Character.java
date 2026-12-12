@@ -338,6 +338,17 @@ public class Character implements java.io.Serializable {
     }
 
     /**
+     * Restores persisted cumulative damage directly without re-clamping against
+     * current Constitution or max-HP modifiers.
+     */
+    public void restoreCurrentDamage(int currentDamage) {
+        if (currentDamage < 0) {
+            throw new IllegalArgumentException("Current damage cannot be negative");
+        }
+        this.currentDamage = currentDamage;
+    }
+
+    /**
      * Rests the character, resetting turn actions, recovering spell slots,
      * and clearing all accumulated damage (including from negative hit points).
      * Dead characters cannot rest back to life.
@@ -397,14 +408,14 @@ public class Character implements java.io.Serializable {
         applyModifiers(item.modifiers());
     }
 
-    public void unequip(EquippableItem item) {
+    public boolean unequip(EquippableItem item) {
         if (item == null) {
             throw new IllegalArgumentException("Cannot unequip null item");
         }
-        unequipItemById(item.id());
+        return unequipItemById(item.id());
     }
 
-    public void unequipItemById(String itemId) {
+    public boolean unequipItemById(String itemId) {
         if (itemId == null || itemId.isBlank()) {
             throw new IllegalArgumentException("Cannot unequip null or blank item ID");
         }
@@ -414,7 +425,9 @@ public class Character implements java.io.Serializable {
             .orElse(null);
         if (found != null && equippedItems.remove(found)) {
             removeModifiers(found.modifiers());
+            return true;
         }
+        return false;
     }
 
     public void equipWeapon(Weapon weapon) {
@@ -426,14 +439,14 @@ public class Character implements java.io.Serializable {
         applyPassiveWeaponModifiers(weapon.modifiers());
     }
 
-    public void unequipWeapon(Weapon weapon) {
+    public boolean unequipWeapon(Weapon weapon) {
         if (weapon == null) {
             throw new IllegalArgumentException("Cannot unequip null weapon");
         }
-        unequipWeaponById(weapon.id());
+        return unequipWeaponById(weapon.id());
     }
 
-    public void unequipWeaponById(String weaponId) {
+    public boolean unequipWeaponById(String weaponId) {
         if (weaponId == null || weaponId.isBlank()) {
             throw new IllegalArgumentException("Cannot unequip null or blank weapon ID");
         }
@@ -443,7 +456,9 @@ public class Character implements java.io.Serializable {
             .orElse(null);
         if (found != null && equippedWeapons.remove(found)) {
             removePassiveWeaponModifiers(found.modifiers());
+            return true;
         }
+        return false;
     }
 
     public void equipArmor(Armor armor) {
@@ -455,14 +470,14 @@ public class Character implements java.io.Serializable {
         applyModifiers(armor.modifiers());
     }
 
-    public void unequipArmor(Armor armor) {
+    public boolean unequipArmor(Armor armor) {
         if (armor == null) {
             throw new IllegalArgumentException("Cannot unequip null armor");
         }
-        unequipArmorById(armor.id());
+        return unequipArmorById(armor.id());
     }
 
-    public void unequipArmorById(String armorId) {
+    public boolean unequipArmorById(String armorId) {
         if (armorId == null || armorId.isBlank()) {
             throw new IllegalArgumentException("Cannot unequip null or blank armor ID");
         }
@@ -472,7 +487,9 @@ public class Character implements java.io.Serializable {
             .orElse(null);
         if (found != null && equippedArmors.remove(found)) {
             removeModifiers(found.modifiers());
+            return true;
         }
+        return false;
     }
 
     public void applyCondition(Condition condition) {
@@ -484,7 +501,7 @@ public class Character implements java.io.Serializable {
         applyModifiers(condition.modifiers());
     }
 
-    public void removeConditionById(String conditionId) {
+    public boolean removeConditionById(String conditionId) {
         if (conditionId == null || conditionId.isBlank()) {
             throw new IllegalArgumentException("Cannot remove null or blank condition ID");
         }
@@ -492,12 +509,10 @@ public class Character implements java.io.Serializable {
             .filter(c -> c.id().equals(conditionId))
             .findFirst()
             .orElse(null);
-        if (stored != null) {
-            removeCondition(stored);
-        }
+        return stored != null && removeCondition(stored);
     }
 
-    public void removeCondition(Condition condition) {
+    public boolean removeCondition(Condition condition) {
         if (condition == null) {
             throw new IllegalArgumentException("Cannot remove null condition");
         }
@@ -508,7 +523,9 @@ public class Character implements java.io.Serializable {
             
         if (stored != null && activeConditions.remove(stored)) {
             removeModifiers(stored.modifiers());
+            return true;
         }
+        return false;
     }
 
     /**

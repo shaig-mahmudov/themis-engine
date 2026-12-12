@@ -30,6 +30,8 @@ themis:
     trust-forwarded-headers: ${THEMIS_TRUST_FORWARDED_HEADERS:false}
     trusted-proxy-hops: ${THEMIS_RATE_LIMIT_TRUSTED_PROXY_HOPS:1}
     max-clients: ${THEMIS_RATE_LIMIT_MAX_CLIENTS:10000}
+    capacity: ${THEMIS_RATE_LIMIT_CAPACITY:100}
+    refill-period: ${THEMIS_RATE_LIMIT_REFILL_PERIOD:1m}
   openapi:
     enabled: ${THEMIS_OPENAPI_ENABLED:true}
 

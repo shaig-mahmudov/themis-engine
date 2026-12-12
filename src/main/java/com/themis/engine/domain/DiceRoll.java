@@ -11,14 +11,20 @@ import java.util.regex.Pattern;
  */
 public record DiceRoll(int numberOfDice, int sides, int modifier) implements java.io.Serializable {
     private static final long serialVersionUID = 1L;
+    public static final int MAX_DICE = 100;
+    public static final int MAX_SIDES = 1000;
+    public static final int MAX_ABS_MODIFIER = 10_000;
     private static final Pattern PATTERN = Pattern.compile("^(\\d*)d(\\d+)(?:([+-]\\d+))?$");
 
     public DiceRoll {
-        if (numberOfDice < 1) {
-            throw new IllegalArgumentException("Number of dice must be at least 1");
+        if (numberOfDice < 1 || numberOfDice > MAX_DICE) {
+            throw new IllegalArgumentException("Number of dice must be between 1 and " + MAX_DICE);
         }
-        if (sides < 1) {
-            throw new IllegalArgumentException("Sides of the dice must be at least 1");
+        if (sides < 1 || sides > MAX_SIDES) {
+            throw new IllegalArgumentException("Sides of the dice must be between 1 and " + MAX_SIDES);
+        }
+        if (Math.abs((long) modifier) > MAX_ABS_MODIFIER) {
+            throw new IllegalArgumentException("Dice roll modifier must be between -" + MAX_ABS_MODIFIER + " and +" + MAX_ABS_MODIFIER);
         }
     }
 
@@ -31,10 +37,14 @@ public record DiceRoll(int numberOfDice, int sides, int modifier) implements jav
         if (!matcher.matches()) {
             throw new IllegalArgumentException("Invalid dice roll format: " + input);
         }
-        int numDice = matcher.group(1).isEmpty() ? 1 : Integer.parseInt(matcher.group(1));
-        int sides = Integer.parseInt(matcher.group(2));
-        int modifier = matcher.group(3) == null ? 0 : Integer.parseInt(matcher.group(3));
-        return new DiceRoll(numDice, sides, modifier);
+        try {
+            int numDice = matcher.group(1).isEmpty() ? 1 : Integer.parseInt(matcher.group(1));
+            int sides = Integer.parseInt(matcher.group(2));
+            int modifier = matcher.group(3) == null ? 0 : Integer.parseInt(matcher.group(3));
+            return new DiceRoll(numDice, sides, modifier);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Dice roll values out of supported range: " + input, ex);
+        }
     }
 
     /**
@@ -42,7 +52,7 @@ public record DiceRoll(int numberOfDice, int sides, int modifier) implements jav
      * Useful for testing with deterministic values.
      */
     public int roll(IntSupplier dieSource) {
-        int sum = 0;
+        long sum = 0L;
         for (int i = 0; i < numberOfDice; i++) {
             int rollVal = dieSource.getAsInt();
             if (rollVal < 1 || rollVal > sides) {
@@ -50,7 +60,7 @@ public record DiceRoll(int numberOfDice, int sides, int modifier) implements jav
             }
             sum += rollVal;
         }
-        return sum + modifier;
+        return Math.toIntExact(sum + modifier);
     }
 
     /**

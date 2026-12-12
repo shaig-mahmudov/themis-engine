@@ -155,6 +155,31 @@ class RedisCacheSerializationTest {
     }
 
     @Test
+    void characterSerializerPreservesDamageAboveUnbuffedDeathThreshold() {
+        Character hero = new Character(
+            "con-loss-cache", "Valeros", 5,
+            14, 12, 10, 10, 10, 10,
+            30, 5, 4, 2, 1
+        );
+        EquippableItem conBelt = new EquippableItem(
+            "belt-con-4",
+            "Belt +4",
+            Map.of(StatType.CONSTITUTION, List.of(
+                new Modifier(4, ModifierType.ENHANCEMENT, new ModifierSource("belt-con-4", "Belt +4", SourceType.ITEM))
+            ))
+        );
+        hero.equip(conBelt);
+        hero.damage(50);
+        hero.unequip(conBelt);
+
+        Character restored = characterSerializer.deserialize(characterSerializer.serialize(hero));
+        assertNotNull(restored);
+        assertEquals(50, restored.getCurrentDamage());
+        assertEquals(-20, restored.getCurrentHitPoints());
+        assertTrue(restored.isDead());
+    }
+
+    @Test
     void encounterSerializerRoundTripsEncounterState() {
         Encounter original = new Encounter(
             "enc-redis-1",

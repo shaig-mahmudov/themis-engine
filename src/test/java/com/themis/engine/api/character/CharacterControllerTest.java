@@ -588,4 +588,62 @@ class CharacterControllerTest {
                 .andExpect(jsonPath("$.paths['/api/characters/{id}/unequip-armor'].post.deprecated").value(true));
     }
 
+    @Test
+    void testValidationRejectsOversizedStringsExcessiveDiceAndMultipliersAs400() throws Exception {
+        String tooLong = "x".repeat(256);
+        CreateCharacterRequest oversizedChar = new CreateCharacterRequest(
+            tooLong, tooLong, 41,
+            10, 10, 10, 10, 10, 10,
+            10, 1, 0, 0, 0
+        );
+        mockMvc.perform(post("/api/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(oversizedChar)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors.id").exists())
+                .andExpect(jsonPath("$.fieldErrors.name").exists())
+                .andExpect(jsonPath("$.fieldErrors.level").exists());
+
+        EquipWeaponRequest excessiveDiceWeapon = new EquipWeaponRequest(
+            "dos-sword", "DoS Sword", WeaponType.MELEE, Map.of(), "101d6", 19, 11
+        );
+        mockMvc.perform(post("/api/characters/test-char-2/equip-weapon")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(excessiveDiceWeapon)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.criticalMultiplier").exists());
+    }
+
+    @Test
+    void testNoOpDeleteItemPreservesEtagWhileStillEnforcingIfMatch() throws Exception {
+        CreateCharacterRequest request = new CreateCharacterRequest(
+            "noop-etag-char", "Valeros", 1,
+            14, 12, 12, 10, 10, 10,
+            10, 1, 2, 0, 0
+        );
+        mockMvc.perform(post("/api/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"0\""));
+
+        // Removing a non-existent item succeeds with 200 OK and preserves ETag "0"
+        mockMvc.perform(delete("/api/characters/noop-etag-char/items/non-existent")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"0\""))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"0\""))
+                .andExpect(jsonPath("$.version").value(0));
+
+        // Stale If-Match still returns 412 Precondition Failed even for missing sub-resources
+        mockMvc.perform(delete("/api/characters/noop-etag-char/items/non-existent")
+                .header("X-API-KEY", "default-dev-key")
+                .header(HttpHeaders.IF_MATCH, "\"99\""))
+                .andExpect(status().isPreconditionFailed());
+    }
+
 }

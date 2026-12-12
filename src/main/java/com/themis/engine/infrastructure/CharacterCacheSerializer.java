@@ -175,9 +175,7 @@ public class CharacterCacheSerializer implements RedisSerializer<Character> {
             domain.setSpellcastingFeature(sf);
         }
 
-        if (snapshot.currentDamage() > 0) {
-            domain.damage(snapshot.currentDamage());
-        }
+        domain.restoreCurrentDamage(snapshot.currentDamage());
 
         domain.restoreVersion(snapshot.version());
         domain.getTurnState().restore(snapshot.standardUsed(), snapshot.moveUsed(), snapshot.swiftUsed());

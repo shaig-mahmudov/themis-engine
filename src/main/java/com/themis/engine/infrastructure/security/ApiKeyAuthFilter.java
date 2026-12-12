@@ -41,19 +41,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = normalizedPath(request);
-        if (path.equals("/actuator/health")
-            || path.startsWith("/actuator/health/")
-            || path.equals("/error")) {
-            return true;
-        }
-        if (openApiPublic) {
-            return path.equals("/v3/api-docs")
-                || path.startsWith("/v3/api-docs/")
-                || path.equals("/swagger-ui.html")
-                || path.startsWith("/swagger-ui/");
-        }
-        return false;
+        return PublicEndpointMatcher.isPublicPath(request, openApiPublic);
     }
 
     @Override
@@ -76,15 +64,6 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         SecurityContextHolder.getContext().setAuthentication(auth);
 
         filterChain.doFilter(request, response);
-    }
-
-    private static String normalizedPath(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        String contextPath = request.getContextPath();
-        if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
-            return uri.substring(contextPath.length());
-        }
-        return uri;
     }
 
     private boolean secureEquals(String expected, String actual) {

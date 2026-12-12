@@ -80,7 +80,7 @@ Hibernate runs with `spring.jpa.hibernate.ddl-auto: validate` in both main and t
 - **Shared Spring Context ([`IntegrationTest.java`](../src/test/java/com/themis/engine/IntegrationTest.java)):** Integration test classes use `@IntegrationTest` (`@SpringBootTest` + `@AutoConfigureMockMvc`) so tests share one cached Spring `ApplicationContext`.
 - **Database Reset ([`FlywayDatabaseResetExtension.java`](../src/test/java/com/themis/engine/FlywayDatabaseResetExtension.java)):** Non-transactional integration tests annotated with `@IntegrationTest.ResetDatabase` run `Flyway.clean()` + `Flyway.migrate()` before each test method.
 - **Java 21 Agent Configuration ([`pom.xml`](../pom.xml)):** `maven-dependency-plugin` resolves `byte-buddy-agent` during `initialize` and passes `-javaagent:${net.bytebuddy:byte-buddy-agent:jar}` to `maven-surefire-plugin` for Mockito on Java 21.
-- **Test Inventory:** `34` test Java files (`30` JUnit test classes) totaling `200` tests across unit, MockMvc, application service, Flyway/JPA, optimistic locking/retry, security/rate-limit, observability, cache serialization/eviction, live Redis integration, and ArchUnit rules.
+- **Test Inventory:** `36` test Java files (`31` JUnit test classes) totaling `228` tests across unit, MockMvc, application service, Flyway/JPA, optimistic locking/retry, security/rate-limit, observability, cache serialization/eviction, live Redis integration, and ArchUnit rules.
 
 ### Running the Default Local Suite (H2 PostgreSQL Mode)
 
@@ -95,7 +95,7 @@ Uses [`src/test/resources/application.yaml`](../src/test/resources/application.y
 ```
 
 In this default mode:
-- `197` tests execute and pass (`28` ArchUnit rules + unit + MockMvc + JPA/Flyway + retry + observability + rate-limit tests).
+- `225` tests execute and pass (`28` ArchUnit rules + unit + MockMvc + JPA/Flyway + retry + observability + rate-limit tests).
 - `3` tests are environment-guarded and skipped locally:
   - `2` tests in [`RedisIntegrationTest.java`](../src/test/java/com/themis/engine/infrastructure/RedisIntegrationTest.java) (guarded by `@EnabledIfEnvironmentVariable(named = "SPRING_CACHE_TYPE", matches = "redis")`).
   - `1` test in [`ThemisEngineApplicationTests.java`](../src/test/java/com/themis/engine/ThemisEngineApplicationTests.java) (`@Disabled("Requires Docker environment for Testcontainers")`).

@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -143,7 +144,7 @@ public class CharacterCommandService {
         if (itemId == null || itemId.isBlank()) {
             throw new IllegalArgumentException("Item ID cannot be null or blank");
         }
-        return mutateCharacter("unequip_item", id, expectedVersion, c -> c.unequipItemById(itemId));
+        return mutateCharacterIfChanged("unequip_item", id, expectedVersion, c -> c.unequipItemById(itemId));
     }
 
     public Optional<Character> equipWeapon(String id, Weapon weapon) {
@@ -165,7 +166,7 @@ public class CharacterCommandService {
         if (weaponId == null || weaponId.isBlank()) {
             throw new IllegalArgumentException("Weapon ID cannot be null or blank");
         }
-        return mutateCharacter("unequip_weapon", id, expectedVersion, c -> c.unequipWeaponById(weaponId));
+        return mutateCharacterIfChanged("unequip_weapon", id, expectedVersion, c -> c.unequipWeaponById(weaponId));
     }
 
     public Optional<Character> equipArmor(String id, Armor armor) {
@@ -187,7 +188,7 @@ public class CharacterCommandService {
         if (armorId == null || armorId.isBlank()) {
             throw new IllegalArgumentException("Armor ID cannot be null or blank");
         }
-        return mutateCharacter("unequip_armor", id, expectedVersion, c -> c.unequipArmorById(armorId));
+        return mutateCharacterIfChanged("unequip_armor", id, expectedVersion, c -> c.unequipArmorById(armorId));
     }
 
     public Optional<Character> removeCondition(String characterId, String conditionId) {
@@ -198,7 +199,7 @@ public class CharacterCommandService {
         if (conditionId == null || conditionId.isBlank()) {
             throw new IllegalArgumentException("conditionId cannot be null or blank");
         }
-        return mutateCharacter("remove_condition", characterId, expectedVersion, c -> c.removeConditionById(conditionId));
+        return mutateCharacterIfChanged("remove_condition", characterId, expectedVersion, c -> c.removeConditionById(conditionId));
     }
 
     public Optional<Character> applyCondition(String id, Condition condition) {
@@ -303,9 +304,24 @@ public class CharacterCommandService {
         Long expectedVersion,
         Consumer<Character> mutator
     ) {
+        return mutateCharacterIfChanged(operation, id, expectedVersion, c -> {
+            mutator.accept(c);
+            return true;
+        });
+    }
+
+    private Optional<Character> mutateCharacterIfChanged(
+        String operation,
+        String id,
+        Long expectedVersion,
+        Predicate<Character> mutator
+    ) {
         return executeObserved(operation, id, () -> characterStore.findFreshById(id).map(c -> {
             verifyExpectedVersion(c.getVersion(), expectedVersion);
-            mutator.accept(c);
+            if (!mutator.test(c)) {
+                log.debug("Skipped persistence for no-op character update: operation={}, characterId={}, version={}", operation, c.getId(), c.getVersion());
+                return c;
+            }
             Character saved = characterStore.save(c);
             log.info("Updated character: operation={}, characterId={}, version={}", operation, saved.getId(), saved.getVersion());
             return saved;

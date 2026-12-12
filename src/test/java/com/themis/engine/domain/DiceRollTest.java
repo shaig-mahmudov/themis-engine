@@ -52,4 +52,24 @@ class DiceRollTest {
         assertEquals(5 + 2, result);
         verify(mockRng).nextInt(1, 9);
     }
+
+    @Test
+    void testDiceRollEnforcesUpperAndLowerBounds() {
+        // Boundary valid values
+        assertDoesNotThrow(() -> new DiceRoll(DiceRoll.MAX_DICE, DiceRoll.MAX_SIDES, DiceRoll.MAX_ABS_MODIFIER));
+        assertDoesNotThrow(() -> new DiceRoll(1, 6, -DiceRoll.MAX_ABS_MODIFIER));
+
+        // Exceeding bounds rejected
+        assertThrows(IllegalArgumentException.class, () -> new DiceRoll(DiceRoll.MAX_DICE + 1, 6, 0));
+        assertThrows(IllegalArgumentException.class, () -> new DiceRoll(1, DiceRoll.MAX_SIDES + 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> new DiceRoll(1, 6, DiceRoll.MAX_ABS_MODIFIER + 1));
+        assertThrows(IllegalArgumentException.class, () -> new DiceRoll(1, 6, -DiceRoll.MAX_ABS_MODIFIER - 1));
+        assertThrows(IllegalArgumentException.class, () -> new DiceRoll(1, 6, Integer.MIN_VALUE));
+
+        // Parsing oversized integers or out-of-range dice rejected cleanly
+        assertThrows(IllegalArgumentException.class, () -> DiceRoll.parse("999999999999d6"));
+        assertThrows(IllegalArgumentException.class, () -> DiceRoll.parse("101d6"));
+        assertThrows(IllegalArgumentException.class, () -> DiceRoll.parse("1d1001"));
+        assertThrows(IllegalArgumentException.class, () -> DiceRoll.parse("1d6+10001"));
+    }
 }

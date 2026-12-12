@@ -33,6 +33,8 @@ Production defaults live in [`src/main/resources/application.yaml`](../src/main/
 | `THEMIS_TRUST_FORWARDED_HEADERS` | `themis.rate-limit.trust-forwarded-headers` | `false` | `true` | Enable `X-Forwarded-For` parsing for rate limiting |
 | `THEMIS_RATE_LIMIT_TRUSTED_PROXY_HOPS` | `themis.rate-limit.trusted-proxy-hops` | `1` | `1` | Right-hand trusted proxy hop count (`>= 1`) |
 | `THEMIS_RATE_LIMIT_MAX_CLIENTS` | `themis.rate-limit.max-clients` | `10000` | `256` | Max client entries retained by in-memory fallback limiter |
+| `THEMIS_RATE_LIMIT_CAPACITY` | `themis.rate-limit.capacity` | `100` | `100` | Maximum requests allowed per rate-limit window per client IP |
+| `THEMIS_RATE_LIMIT_REFILL_PERIOD` | `themis.rate-limit.refill-period` | `1m` | `1m` | Duration of the rate-limit window (Spring `Duration` syntax) |
 | `THEMIS_OPENAPI_ENABLED` | `themis.openapi.enabled`, `springdoc.*` | `true` | `true` | Exposes `/v3/api-docs` and `/swagger-ui.html` (set `false` in hardened prod) |
 | `MANAGEMENT_HEALTH_REDIS_ENABLED` | `management.health.redis.enabled` | `true` (Spring Boot default) | `false` | Controls Redis health indicator |
 | `SPRING_PROFILES_ACTIVE` | `spring.profiles.active` | *(none)* | *(none)* | Set to `prod` for Logstash JSON console logging |
@@ -70,12 +72,12 @@ Fixed JPA/Flyway settings in `application.yaml`:
 
 Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/security/SecurityConfiguration.java):
 - **Session Policy:** `SessionCreationPolicy.STATELESS`, CSRF disabled (API-key authenticated REST API).
-- **Filter Order:** `RateLimitFilter` executes **before** `ApiKeyAuthFilter`, which executes **before** `UsernamePasswordAuthenticationFilter`.
+- **Filter Order & Scope:** `RateLimitFilter` executes **before** `ApiKeyAuthFilter`, which executes **before** `UsernamePasswordAuthenticationFilter`. Both filters share [`PublicEndpointMatcher.java`](../src/main/java/com/themis/engine/infrastructure/security/PublicEndpointMatcher.java) so every protected route (`/api/**`, `/actuator/prometheus`, and OpenAPI routes when `THEMIS_OPENAPI_ENABLED=false`) is rate-limited, while `/actuator/health/**` and `/error` remain exempt.
 - **Client IP Resolution (`RateLimitFilter`):**
   - When `themis.rate-limit.trust-forwarded-headers=false` (default in main `application.yaml`), uses `request.getRemoteAddr()`.
   - When `true`, splits `X-Forwarded-For` and selects `hops.get(Math.max(0, hops.size() - trustedProxyHops))` from the right so client-prepended `X-Forwarded-For` headers cannot spoof the rate-limit key.
 - **Distributed Rate Limiter & Fallback:**
-  - [`RedisRateLimitBackend.java`](../src/main/java/com/themis/engine/infrastructure/security/RedisRateLimitBackend.java) executes an atomic Redis Lua script (`INCR` + `PEXPIRE` on `themis:ratelimit:<clientKey>`) enforcing `100` requests per `60000ms` window.
+  - [`RedisRateLimitBackend.java`](../src/main/java/com/themis/engine/infrastructure/security/RedisRateLimitBackend.java) executes an atomic Redis Lua script (`INCR` + `PEXPIRE` on `themis:ratelimit:<clientKey>`) enforcing `themis.rate-limit.capacity` requests per `themis.rate-limit.refill-period` window (default `100` / `60000ms`).
   - If Redis throws a `DataAccessException` or returns an unexpected result, it logs a warning and falls back to [`InMemoryRateLimitBackend.java`](../src/main/java/com/themis/engine/infrastructure/security/InMemoryRateLimitBackend.java) (Bucket4j lock-free fast path, bounded to `max-clients` with expired-first and oldest-seen eviction).
 
 ---

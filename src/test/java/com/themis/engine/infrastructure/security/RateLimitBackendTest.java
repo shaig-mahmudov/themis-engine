@@ -108,4 +108,38 @@ class RateLimitBackendTest {
         assertTrue(fallbackAllowed.allowed());
         assertEquals(1L, fallbackAllowed.remainingTokens());
     }
+
+    @Test
+    void rateLimitFilterAlignsPublicPathExemptionsWithOpenApiVisibility() {
+        RateLimitFilter openApiPublicFilter = new RateLimitFilter(
+            new InMemoryRateLimitBackend(10),
+            false,
+            1,
+            new ObjectMapper().findAndRegisterModules(),
+            true,
+            100,
+            Duration.ofMinutes(1)
+        );
+        RateLimitFilter openApiPrivateFilter = new RateLimitFilter(
+            new InMemoryRateLimitBackend(10),
+            false,
+            1,
+            new ObjectMapper().findAndRegisterModules(),
+            false,
+            100,
+            Duration.ofMinutes(1)
+        );
+
+        MockHttpServletRequest healthReq = new MockHttpServletRequest("GET", "/actuator/health");
+        MockHttpServletRequest prometheusReq = new MockHttpServletRequest("GET", "/actuator/prometheus");
+        MockHttpServletRequest openApiReq = new MockHttpServletRequest("GET", "/v3/api-docs");
+
+        assertTrue(openApiPublicFilter.shouldNotFilter(healthReq));
+        assertFalse(openApiPublicFilter.shouldNotFilter(prometheusReq));
+        assertTrue(openApiPublicFilter.shouldNotFilter(openApiReq));
+
+        assertTrue(openApiPrivateFilter.shouldNotFilter(healthReq));
+        assertFalse(openApiPrivateFilter.shouldNotFilter(prometheusReq));
+        assertFalse(openApiPrivateFilter.shouldNotFilter(openApiReq));
+    }
 }

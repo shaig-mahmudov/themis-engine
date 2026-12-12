@@ -11,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,9 +23,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final boolean trustForwardedHeaders;
     private final int trustedProxyHops;
     private final ObjectMapper objectMapper;
+    private final boolean openApiPublic;
+    private final int capacity;
+    private final Duration refillPeriod;
 
     public RateLimitFilter(boolean trustForwardedHeaders, int maxClients) {
-        this(new InMemoryRateLimitBackend(maxClients), trustForwardedHeaders, 1, new ObjectMapper().findAndRegisterModules());
+        this(
+            new InMemoryRateLimitBackend(maxClients),
+            trustForwardedHeaders,
+            1,
+            new ObjectMapper().findAndRegisterModules(),
+            false,
+            InMemoryRateLimitBackend.DEFAULT_CAPACITY,
+            InMemoryRateLimitBackend.DEFAULT_REFILL_PERIOD
+        );
     }
 
     public RateLimitFilter(
@@ -32,6 +44,26 @@ public class RateLimitFilter extends OncePerRequestFilter {
         boolean trustForwardedHeaders,
         int trustedProxyHops,
         ObjectMapper objectMapper
+    ) {
+        this(
+            rateLimitBackend,
+            trustForwardedHeaders,
+            trustedProxyHops,
+            objectMapper,
+            false,
+            InMemoryRateLimitBackend.DEFAULT_CAPACITY,
+            InMemoryRateLimitBackend.DEFAULT_REFILL_PERIOD
+        );
+    }
+
+    public RateLimitFilter(
+        RateLimitBackend rateLimitBackend,
+        boolean trustForwardedHeaders,
+        int trustedProxyHops,
+        ObjectMapper objectMapper,
+        boolean openApiPublic,
+        int capacity,
+        Duration refillPeriod
     ) {
         if (rateLimitBackend == null) {
             throw new IllegalArgumentException("RateLimitBackend cannot be null");
@@ -42,16 +74,24 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (objectMapper == null) {
             throw new IllegalArgumentException("ObjectMapper cannot be null");
         }
+        if (capacity < 1) {
+            throw new IllegalArgumentException("Rate-limit capacity must be at least 1");
+        }
+        if (refillPeriod == null || refillPeriod.isNegative() || refillPeriod.isZero()) {
+            throw new IllegalArgumentException("Rate-limit refill period must be positive");
+        }
         this.rateLimitBackend = rateLimitBackend;
         this.trustForwardedHeaders = trustForwardedHeaders;
         this.trustedProxyHops = trustedProxyHops;
         this.objectMapper = objectMapper;
+        this.openApiPublic = openApiPublic;
+        this.capacity = capacity;
+        this.refillPeriod = refillPeriod;
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = normalizedPath(request);
-        return !path.startsWith("/api/");
+        return PublicEndpointMatcher.isPublicPath(request, openApiPublic);
     }
 
     @Override
@@ -66,11 +106,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
         } else {
             response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(decision.retryAfterSeconds()));
+            String windowText = Duration.ofMinutes(1).equals(refillPeriod)
+                ? "minute"
+                : refillPeriod.toSeconds() + " seconds";
             writeErrorResponse(
                 response,
                 HttpStatus.TOO_MANY_REQUESTS,
                 "Too Many Requests",
-                "Rate limit exceeded. Maximum 100 requests per minute allowed."
+                "Rate limit exceeded. Maximum " + capacity + " requests per " + windowText + " allowed."
             );
         }
     }
@@ -100,15 +143,6 @@ public class RateLimitFilter extends OncePerRequestFilter {
         // so client-prepended X-Forwarded-For entries cannot spoof the rate-limit key.
         int index = Math.max(0, hops.size() - trustedProxyHops);
         return hops.get(index);
-    }
-
-    private static String normalizedPath(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        String contextPath = request.getContextPath();
-        if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
-            return uri.substring(contextPath.length());
-        }
-        return uri;
     }
 
     private void writeErrorResponse(HttpServletResponse response, HttpStatus status, String error, String message) throws IOException {

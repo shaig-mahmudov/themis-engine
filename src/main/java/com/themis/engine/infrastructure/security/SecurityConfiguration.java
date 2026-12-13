@@ -6,6 +6,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -21,8 +24,11 @@ import java.util.List;
 @EnableWebSecurity
 public class SecurityConfiguration {
 
-    @Value("${themis.api-key}")
+    @Value("${themis.api-key:}")
     private String apiKey;
+
+    @Value("${themis.api-keys:}")
+    private String additionalApiKeys;
 
     @Value("#{'${themis.cors.allowed-origins}'.split(',')}")
     private List<String> allowedOrigins;
@@ -45,8 +51,54 @@ public class SecurityConfiguration {
     @Value("${themis.rate-limit.store:memory}")
     private String rateLimitStore;
 
+    @Value("${themis.idempotency.store:memory}")
+    private String idempotencyStoreType;
+
+    @Value("${themis.idempotency.ttl:1h}")
+    private Duration idempotencyTtl;
+
+    @Value("${themis.idempotency.in-progress-ttl:30s}")
+    private Duration idempotencyInProgressTtl;
+
+    @Value("${themis.idempotency.max-entries:10000}")
+    private int idempotencyMaxEntries;
+
     @Value("${themis.openapi.enabled:true}")
     private boolean openApiEnabled;
+
+    @Bean
+    public ApiKeyRegistry apiKeyRegistry() {
+        return ApiKeyRegistry.fromConfiguration(apiKey, additionalApiKeys);
+    }
+
+    @Bean
+    public IdempotencyBackend idempotencyBackend(
+        ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+        ObjectMapper objectMapper
+    ) {
+        InMemoryIdempotencyBackend localFallback = new InMemoryIdempotencyBackend(
+            idempotencyMaxEntries,
+            idempotencyTtl,
+            idempotencyInProgressTtl
+        );
+        if ("redis".equalsIgnoreCase(idempotencyStoreType)) {
+            StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+            if (redisTemplate == null) {
+                throw new IllegalStateException("themis.idempotency.store=redis requires a configured StringRedisTemplate");
+            }
+            return new RedisIdempotencyBackend(
+                redisTemplate,
+                objectMapper,
+                localFallback,
+                idempotencyTtl,
+                idempotencyInProgressTtl
+            );
+        }
+        if (!"memory".equalsIgnoreCase(idempotencyStoreType)) {
+            throw new IllegalStateException("Unsupported themis.idempotency.store value: " + idempotencyStoreType);
+        }
+        return localFallback;
+    }
 
     @Bean
     public RateLimitBackend rateLimitBackend(ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
@@ -71,7 +123,9 @@ public class SecurityConfiguration {
     @Bean
     public SecurityFilterChain securityFilterChain(
         HttpSecurity http,
+        ApiKeyRegistry apiKeyRegistry,
         RateLimitBackend rateLimitBackend,
+        IdempotencyBackend idempotencyBackend,
         ObjectMapper objectMapper
     ) throws Exception {
         List<String> corsOrigins = allowedOrigins.stream().map(String::trim).filter(origin -> !origin.isBlank()).toList();
@@ -85,22 +139,54 @@ public class SecurityConfiguration {
                 CorsConfiguration config = new CorsConfiguration();
                 config.setAllowedOrigins(corsOrigins);
                 config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-                config.setAllowedHeaders(List.of("Content-Type", "X-API-KEY", "If-Match", CorrelationIdFilter.HEADER_CORRELATION_ID));
-                config.setExposedHeaders(List.of("ETag", RateLimitFilter.HEADER_RATE_LIMIT_REMAINING, CorrelationIdFilter.HEADER_CORRELATION_ID));
+                config.setAllowedHeaders(List.of(
+                    "Content-Type",
+                    "X-API-KEY",
+                    "If-Match",
+                    CorrelationIdFilter.HEADER_CORRELATION_ID,
+                    IdempotencyFilter.HEADER_IDEMPOTENCY_KEY
+                ));
+                config.setExposedHeaders(List.of(
+                    "ETag",
+                    RateLimitFilter.HEADER_RATE_LIMIT_REMAINING,
+                    CorrelationIdFilter.HEADER_CORRELATION_ID,
+                    IdempotencyFilter.HEADER_IDEMPOTENT_REPLAYED,
+                    "Deprecation"
+                ));
                 config.setAllowCredentials(false);
                 config.setMaxAge(3600L);
                 return config;
             }))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .exceptionHandling(ex -> ex.accessDeniedHandler((request, response, accessDeniedException) -> {
+                response.setStatus(HttpStatus.FORBIDDEN.value());
+                response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                objectMapper.writeValue(
+                    response.getWriter(),
+                    SecurityErrorBody.of(
+                        HttpStatus.FORBIDDEN.value(),
+                        "Forbidden",
+                        "The provided API key lacks the required scope for this endpoint."
+                    )
+                );
+            }))
             .authorizeHttpRequests(auth -> {
                 auth.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
                 auth.requestMatchers("/error").permitAll();
                 if (openApiEnabled) {
                     auth.requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**").permitAll();
+                } else {
+                    auth.requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**")
+                        .hasAnyAuthority(ApiKeyScope.READ.authority(), ApiKeyScope.METRICS.authority());
                 }
+                auth.requestMatchers("/actuator/prometheus").hasAuthority(ApiKeyScope.METRICS.authority());
+                auth.requestMatchers(HttpMethod.GET, "/api/**").hasAuthority(ApiKeyScope.READ.authority());
+                auth.requestMatchers(HttpMethod.HEAD, "/api/**").hasAuthority(ApiKeyScope.READ.authority());
+                auth.requestMatchers("/api/**").hasAuthority(ApiKeyScope.WRITE.authority());
                 auth.anyRequest().authenticated();
             })
-            .addFilterBefore(new ApiKeyAuthFilter(apiKey, objectMapper, openApiEnabled), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(new ApiKeyAuthFilter(apiKeyRegistry, objectMapper, openApiEnabled), UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(new IdempotencyFilter(idempotencyBackend, objectMapper), ApiKeyAuthFilter.class)
             .addFilterBefore(
                 new RateLimitFilter(
                     rateLimitBackend,

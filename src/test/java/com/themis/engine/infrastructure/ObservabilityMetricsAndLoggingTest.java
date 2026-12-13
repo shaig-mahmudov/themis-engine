@@ -83,15 +83,17 @@ class ObservabilityMetricsAndLoggingTest {
 
         characterCommandService.damageCharacter("obs-target", 2);
 
-        ResolveAttackRequest attackReq = new ResolveAttackRequest("obs-attacker", "obs-target", "obs-sword", 15);
+        ResolveAttackRequest attackReq = new ResolveAttackRequest("obs-attacker", "obs-target", "obs-sword", 15, null);
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.13")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(attackReq)))
             .andExpect(status().isOk());
 
         mockMvc.perform(get("/actuator/prometheus")
-                .header("X-API-KEY", "default-dev-key"))
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.13"))
             .andExpect(status().isOk())
             .andExpect(content().string(org.hamcrest.Matchers.containsString("themis_combat_attack_count_total")))
             .andExpect(content().string(org.hamcrest.Matchers.containsString("themis_combat_attack_time_seconds")))

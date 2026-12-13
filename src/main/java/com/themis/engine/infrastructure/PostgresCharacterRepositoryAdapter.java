@@ -17,6 +17,10 @@ import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -138,6 +142,23 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
         repository.delete(existing.get());
         repository.flush();
         return true;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<Character> findPage(String nameQuery, int page, int size) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page index cannot be negative");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException("Page size must be between 1 and 100");
+        }
+        Pageable pageable = PageRequest.of(page, size, Sort.by("id").ascending());
+        Page<CharacterEntity> entityPage = (nameQuery == null || nameQuery.isBlank())
+            ? repository.findAll(pageable)
+            : repository.findByNameContainingIgnoreCase(nameQuery.trim(), pageable);
+        List<Character> items = entityPage.getContent().stream().map(this::toDomain).toList();
+        return new PageResult<>(items, entityPage.getNumber(), entityPage.getSize(), entityPage.getTotalElements(), entityPage.getTotalPages());
     }
 
     private void evictCharacterCache(String characterId) {

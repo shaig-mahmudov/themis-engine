@@ -5,6 +5,8 @@ spring:
 themis:
   rate-limit:
     store: redis
+  idempotency:
+    store: redis
 
 management:
   health:

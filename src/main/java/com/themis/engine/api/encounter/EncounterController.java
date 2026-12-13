@@ -1,6 +1,7 @@
 package com.themis.engine.api.encounter;
 
 import com.themis.engine.api.common.IfMatchHeaderParser;
+import com.themis.engine.api.common.dto.PagedResponse;
 import com.themis.engine.api.encounter.request.AddParticipantRequest;
 import com.themis.engine.api.encounter.request.CreateEncounterRequest;
 import com.themis.engine.api.encounter.request.StartEncounterRequest;
@@ -10,7 +11,11 @@ import com.themis.engine.application.encounter.EncounterQueryService;
 import com.themis.engine.application.encounter.command.AddParticipantCommand;
 import com.themis.engine.application.encounter.command.StartEncounterCommand;
 import com.themis.engine.domain.Encounter;
+import com.themis.engine.domain.EncounterStatus;
+import com.themis.engine.domain.PageResult;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -23,10 +28,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
-@RequestMapping("/api/encounters")
+@RequestMapping({"/api/v1/encounters", "/api/encounters"})
 @Validated
 public class EncounterController {
 
@@ -48,6 +56,24 @@ public class EncounterController {
     public ResponseEntity<EncounterResponse> createEncounter(@Valid @RequestBody CreateEncounterRequest request) {
         Encounter encounter = encounterCommandService.createEncounter(request.name());
         return buildResponse(HttpStatus.CREATED, encounter);
+    }
+
+    @GetMapping
+    public ResponseEntity<PagedResponse<EncounterResponse>> listEncounters(
+        @RequestParam(required = false) EncounterStatus status,
+        @RequestParam(defaultValue = "0") @Min(value = 0, message = "Page index cannot be negative") int page,
+        @RequestParam(defaultValue = "20") @Min(value = 1, message = "Page size must be at least 1") @Max(value = 100, message = "Page size cannot exceed 100") int size
+    ) {
+        PageResult<Encounter> result = encounterQueryService.listEncounters(status, page, size);
+        List<EncounterResponse> items = result.items().stream().map(mapper::toResponse).toList();
+        return ResponseEntity.ok(new PagedResponse<>(
+            items,
+            result.page(),
+            result.size(),
+            result.totalElements(),
+            result.totalPages(),
+            (result.page() + 1) < result.totalPages()
+        ));
     }
 
     @GetMapping("/{id}")

@@ -8,18 +8,20 @@ import com.themis.engine.api.character.request.EquipItemRequest;
 import com.themis.engine.api.character.request.EquipWeaponRequest;
 import com.themis.engine.api.character.response.CharacterResponse;
 import com.themis.engine.api.common.IfMatchHeaderParser;
+import com.themis.engine.api.common.dto.PagedResponse;
 import com.themis.engine.application.character.CharacterCommandService;
 import com.themis.engine.application.character.CharacterQueryService;
 import com.themis.engine.application.character.command.ConfigureSpellcastingCommand;
 import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.Character;
+import com.themis.engine.domain.PageResult;
 import com.themis.engine.domain.StatType;
-import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,11 +36,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /**
  * Spring REST Controller exposing character management operations.
  */
 @RestController
-@RequestMapping("/api/characters")
+@RequestMapping({"/api/v1/characters", "/api/characters"})
 @Validated
 public class CharacterController {
 
@@ -61,6 +65,24 @@ public class CharacterController {
         Character character = mapper.toDomain(request);
         Character saved = characterCommandService.createCharacter(character);
         return buildResponse(HttpStatus.CREATED, saved);
+    }
+
+    @GetMapping
+    public ResponseEntity<PagedResponse<CharacterResponse>> listCharacters(
+        @RequestParam(required = false) @Size(max = 255, message = "Name filter must not exceed 255 characters") String name,
+        @RequestParam(defaultValue = "0") @Min(value = 0, message = "Page index cannot be negative") int page,
+        @RequestParam(defaultValue = "20") @Min(value = 1, message = "Page size must be at least 1") @Max(value = 100, message = "Page size cannot exceed 100") int size
+    ) {
+        PageResult<Character> result = characterQueryService.listCharacters(name, page, size);
+        List<CharacterResponse> items = result.items().stream().map(mapper::toResponse).toList();
+        return ResponseEntity.ok(new PagedResponse<>(
+            items,
+            result.page(),
+            result.size(),
+            result.totalElements(),
+            result.totalPages(),
+            (result.page() + 1) < result.totalPages()
+        ));
     }
 
     @GetMapping("/{id}")
@@ -95,19 +117,6 @@ public class CharacterController {
             .orElse(ResponseEntity.notFound().build());
     }
 
-    @Operation(deprecated = true, summary = "Deprecated: use DELETE /api/characters/{id}/items/{itemId} instead")
-    @PostMapping("/{id}/unequip-item")
-    public ResponseEntity<CharacterResponse> unequipItem(
-        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
-        @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
-        @RequestParam @NotBlank(message = "Item ID cannot be blank") String itemId
-    ) {
-        Long expectedVersion = IfMatchHeaderParser.parseExpectedVersion(ifMatch);
-        return characterCommandService.unequipItem(id, itemId, expectedVersion)
-            .map(c -> buildResponse(HttpStatus.OK, c))
-            .orElse(ResponseEntity.notFound().build());
-    }
-
     @DeleteMapping("/{id}/items/{itemId}")
     public ResponseEntity<CharacterResponse> deleteEquippedItem(
         @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
@@ -132,19 +141,6 @@ public class CharacterController {
             .orElse(ResponseEntity.notFound().build());
     }
 
-    @Operation(deprecated = true, summary = "Deprecated: use DELETE /api/characters/{id}/weapons/{weaponId} instead")
-    @PostMapping("/{id}/unequip-weapon")
-    public ResponseEntity<CharacterResponse> unequipWeapon(
-        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
-        @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
-        @RequestParam @NotBlank(message = "Weapon ID cannot be blank") String weaponId
-    ) {
-        Long expectedVersion = IfMatchHeaderParser.parseExpectedVersion(ifMatch);
-        return characterCommandService.unequipWeapon(id, weaponId, expectedVersion)
-            .map(c -> buildResponse(HttpStatus.OK, c))
-            .orElse(ResponseEntity.notFound().build());
-    }
-
     @DeleteMapping("/{id}/weapons/{weaponId}")
     public ResponseEntity<CharacterResponse> deleteEquippedWeapon(
         @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
@@ -165,19 +161,6 @@ public class CharacterController {
     ) {
         Long expectedVersion = IfMatchHeaderParser.parseExpectedVersion(ifMatch);
         return characterCommandService.equipArmor(id, mapper.toDomain(request), expectedVersion)
-            .map(c -> buildResponse(HttpStatus.OK, c))
-            .orElse(ResponseEntity.notFound().build());
-    }
-
-    @Operation(deprecated = true, summary = "Deprecated: use DELETE /api/characters/{id}/armors/{armorId} instead")
-    @PostMapping("/{id}/unequip-armor")
-    public ResponseEntity<CharacterResponse> unequipArmor(
-        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
-        @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
-        @RequestParam @NotBlank(message = "Armor ID cannot be blank") String armorId
-    ) {
-        Long expectedVersion = IfMatchHeaderParser.parseExpectedVersion(ifMatch);
-        return characterCommandService.unequipArmor(id, armorId, expectedVersion)
             .map(c -> buildResponse(HttpStatus.OK, c))
             .orElse(ResponseEntity.notFound().build());
     }

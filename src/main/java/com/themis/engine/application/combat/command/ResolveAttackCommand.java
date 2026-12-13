@@ -7,6 +7,10 @@ public record ResolveAttackCommand(
     String attackerId,
     String targetId,
     String weaponId,
-    Integer d20Roll
+    Integer d20Roll,
+    String encounterId
 ) {
+    public ResolveAttackCommand(String attackerId, String targetId, String weaponId, Integer d20Roll) {
+        this(attackerId, targetId, weaponId, d20Roll, null);
+    }
 }

@@ -22,7 +22,8 @@ spring:
         enabled: false
 
 themis:
-  api-key: ${THEMIS_API_KEY}
+  api-key: ${THEMIS_API_KEY:}
+  api-keys: ${THEMIS_API_KEYS:}
   cors:
     allowed-origins: ${THEMIS_CORS_ALLOWED_ORIGINS}
   rate-limit:
@@ -32,6 +33,11 @@ themis:
     max-clients: ${THEMIS_RATE_LIMIT_MAX_CLIENTS:10000}
     capacity: ${THEMIS_RATE_LIMIT_CAPACITY:100}
     refill-period: ${THEMIS_RATE_LIMIT_REFILL_PERIOD:1m}
+  idempotency:
+    store: ${THEMIS_IDEMPOTENCY_STORE:redis}
+    ttl: ${THEMIS_IDEMPOTENCY_TTL:1h}
+    in-progress-ttl: ${THEMIS_IDEMPOTENCY_IN_PROGRESS_TTL:30s}
+    max-entries: ${THEMIS_IDEMPOTENCY_MAX_ENTRIES:10000}
   openapi:
     enabled: ${THEMIS_OPENAPI_ENABLED:true}
 

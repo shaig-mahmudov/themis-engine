@@ -5,7 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.themis.engine.api.combat.request.ResolveAttackRequest;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
+import com.themis.engine.domain.CombatantType;
 import com.themis.engine.domain.DiceRoll;
+import com.themis.engine.domain.Encounter;
+import com.themis.engine.domain.EncounterParticipant;
+import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.EquippableItem;
 import com.themis.engine.domain.Modifier;
 import com.themis.engine.domain.ModifierSource;
@@ -14,6 +18,7 @@ import com.themis.engine.domain.SourceType;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.Weapon;
 import com.themis.engine.domain.WeaponType;
+import com.themis.engine.infrastructure.security.IdempotencyFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -22,15 +27,19 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
+import java.util.random.RandomGenerator;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @IntegrationTest
 @Transactional
 class CombatControllerTest {
+
+    private static final String CLIENT_IP = "198.51.100.11";
 
     @Autowired
     private MockMvc mockMvc;
@@ -40,6 +49,9 @@ class CombatControllerTest {
 
     @Autowired
     private CharacterStore characterStore;
+
+    @Autowired
+    private EncounterStore encounterStore;
 
     @Test
     void testResolveAttack_Success() throws Exception {
@@ -71,11 +83,13 @@ class CombatControllerTest {
             "attacker-id",
             "target-id",
             "lswd",
-            12
+            12,
+            null
         );
 
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(attackReq)))
                 .andExpect(status().isOk())
@@ -111,12 +125,14 @@ class CombatControllerTest {
             "attacker-id-2",
             "target-id-2",
             "lswd2",
-            12
+            12,
+            null
         );
 
         // First attack succeeds
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(attackReq)))
                 .andExpect(status().isOk());
@@ -124,6 +140,7 @@ class CombatControllerTest {
         // Second attack fails because standard action is already used
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(attackReq)))
                 .andExpect(status().isBadRequest())
@@ -133,13 +150,15 @@ class CombatControllerTest {
 
         // Reset turn state via start-turn endpoint
         mockMvc.perform(post("/api/characters/attacker-id-2/start-turn")
-                .header("X-API-KEY", "default-dev-key"))
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.turnState.standardUsed").value(false));
 
         // Third attack now succeeds again
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(attackReq)))
                 .andExpect(status().isOk());
@@ -151,11 +170,13 @@ class CombatControllerTest {
             " ",
             "",
             "lswd",
-            25
+            25,
+            null
         );
 
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(invalidReq)))
                 .andExpect(status().isBadRequest())
@@ -169,6 +190,7 @@ class CombatControllerTest {
     void testResolveAttack_MalformedJsonReturns400() throws Exception {
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{malformed-json"))
                 .andExpect(status().isBadRequest())
@@ -181,11 +203,13 @@ class CombatControllerTest {
             "nonexistent-attacker",
             "nonexistent-target",
             "lswd",
-            12
+            12,
+            null
         );
 
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(missingAttacker)))
                 .andExpect(status().isNotFound())
@@ -215,11 +239,13 @@ class CombatControllerTest {
             "self-attacker-id",
             "self-attacker-id",
             "lethal-blade",
-            15
+            15,
+            null
         );
 
         mockMvc.perform(post("/api/combat/attack")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(selfAttack)))
                 .andExpect(status().isOk())
@@ -227,9 +253,101 @@ class CombatControllerTest {
                 .andExpect(jsonPath("$.damageDealt").value(org.hamcrest.Matchers.greaterThanOrEqualTo(24)));
 
         mockMvc.perform(get("/api/characters/self-attacker-id")
-                .header("X-API-KEY", "default-dev-key"))
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.isDead").value(true))
                 .andExpect(jsonPath("$.turnState.standardUsed").value(true));
+    }
+
+    @Test
+    void testResolveAttackV1_IdempotencyKeyReplaysAttackAndRejectsPayloadMismatch() throws Exception {
+        Character attacker = new Character("idem-att", "Valeros", 1, 14, 10, 10, 10, 10, 10, 10, 1, 0, 0, 0);
+        attacker.equipWeapon(new Weapon("idem-swd", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2));
+        characterStore.save(attacker);
+
+        Character target = new Character("idem-tgt", "Goblin", 1, 10, 10, 10, 10, 10, 10, 20, 0, 0, 0, 0);
+        characterStore.save(target);
+
+        ResolveAttackRequest req = new ResolveAttackRequest("idem-att", "idem-tgt", "idem-swd", 15, null);
+        String body = objectMapper.writeValueAsString(req);
+
+        // First call executes and records response under Idempotency-Key
+        String firstBody = mockMvc.perform(post("/api/v1/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "atk-idem-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist(IdempotencyFilter.HEADER_IDEMPOTENT_REPLAYED))
+                .andExpect(jsonPath("$.isHit").value(true))
+                .andReturn().getResponse().getContentAsString();
+
+        // Retry with same Idempotency-Key replays exact first response rather than failing with Action Not Available
+        mockMvc.perform(post("/api/v1/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "atk-idem-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+                .andExpect(status().isOk())
+                .andExpect(header().string(IdempotencyFilter.HEADER_IDEMPOTENT_REPLAYED, "true"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().json(firstBody));
+
+        // Reusing same Idempotency-Key with different payload returns 409 Conflict
+        ResolveAttackRequest differentReq = new ResolveAttackRequest("idem-att", "idem-tgt", "idem-swd", 16, null);
+        mockMvc.perform(post("/api/v1/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "atk-idem-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(differentReq)))
+                .andExpect(status().isConflict());
+
+        // Malformed Idempotency-Key returns 400 Bad Request
+        mockMvc.perform(post("/api/v1/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "invalid key with spaces")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void testResolveAttackV1_EncounterScopedTurnEnforcement() throws Exception {
+        Character valeros = new Character("enc-v", "Valeros", 1, 14, 14, 10, 10, 10, 10, 20, 1, 0, 0, 0);
+        Weapon sword = new Weapon("enc-swd", "Longsword", WeaponType.MELEE, Map.of(), DiceRoll.parse("1d8"), 19, 2);
+        valeros.equipWeapon(sword);
+        characterStore.save(valeros);
+
+        Character goblin = new Character("enc-g", "Goblin", 1, 12, 12, 10, 10, 10, 10, 20, 1, 0, 0, 0);
+        goblin.equipWeapon(sword);
+        characterStore.save(goblin);
+
+        Encounter encounter = new Encounter("combat-enc-1", "Turn Enforcement");
+        encounter.addParticipant(new EncounterParticipant("enc-v", CombatantType.CHARACTER, "Valeros", null, null, 2));
+        encounter.addParticipant(new EncounterParticipant("enc-g", CombatantType.CHARACTER, "Goblin", null, null, 1));
+        encounter.start(Map.of("enc-v", 18, "enc-g", 10), RandomGenerator.getDefault(), id -> 0);
+        encounterStore.save(encounter);
+
+        // Goblin cannot attack during Valeros's turn
+        mockMvc.perform(post("/api/v1/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new ResolveAttackRequest("enc-g", "enc-v", "enc-swd", 15, "combat-enc-1"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Action Not Available"));
+
+        // Valeros can attack during his active turn
+        mockMvc.perform(post("/api/v1/combat/attack")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", CLIENT_IP)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new ResolveAttackRequest("enc-v", "enc-g", "enc-swd", 15, "combat-enc-1"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isHit").value(true));
     }
 }

@@ -34,4 +34,9 @@ public interface EncounterStore {
      * (PENDING or ACTIVE) encounter.
      */
     boolean existsNonCompletedEncounterWithCharacter(String characterId);
+
+    /**
+     * Returns a deterministic page of encounters optionally filtered by {@link EncounterStatus}.
+     */
+    PageResult<Encounter> findPage(EncounterStatus status, int page, int size);
 }

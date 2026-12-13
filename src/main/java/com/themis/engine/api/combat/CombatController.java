@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
  * REST Controller exposing combat actions.
  */
 @RestController
-@RequestMapping("/api/combat")
+@RequestMapping({"/api/v1/combat", "/api/combat"})
 @Validated
 public class CombatController {
 
@@ -35,7 +35,8 @@ public class CombatController {
             request.attackerId(),
             request.targetId(),
             request.weaponId(),
-            request.d20Roll()
+            request.d20Roll(),
+            request.encounterId()
         );
         AttackResult result = combatCommandService.resolveAttack(command);
         return ResponseEntity.ok(mapper.toResponse(result));

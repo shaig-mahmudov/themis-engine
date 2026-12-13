@@ -1,6 +1,6 @@
 # Development and Testing Guide
 
-**Last Updated:** 2026-12-11
+**Last Updated:** 2026-12-13
 
 This guide explains the codebase organization, automated ArchUnit boundary checks, Flyway database migrations, local and CI test execution, and Testcontainers scaffolding.
 
@@ -81,7 +81,7 @@ Hibernate runs with `spring.jpa.hibernate.ddl-auto: validate` in both main and t
 - **Shared Spring Context ([`IntegrationTest.java`](../src/test/java/com/themis/engine/IntegrationTest.java)):** Integration test classes use `@IntegrationTest` (`@SpringBootTest` + `@AutoConfigureMockMvc`) so tests share one cached Spring `ApplicationContext`.
 - **Database Reset ([`FlywayDatabaseResetExtension.java`](../src/test/java/com/themis/engine/FlywayDatabaseResetExtension.java)):** Non-transactional integration tests annotated with `@IntegrationTest.ResetDatabase` run `Flyway.clean()` + `Flyway.migrate()` before each test method.
 - **Java 21 Agent Configuration ([`pom.xml`](../pom.xml)):** `maven-dependency-plugin` resolves `byte-buddy-agent` during `initialize` and passes `-javaagent:${net.bytebuddy:byte-buddy-agent:jar}` to `maven-surefire-plugin` for Mockito on Java 21.
-- **Test Inventory:** `37` test Java files (`31` JUnit test classes) totaling `232` tests across unit, MockMvc, application service, Flyway/JPA, optimistic locking/retry, security/rate-limit, observability, cache serialization/eviction, live Redis integration, and ArchUnit rules.
+- **Test Inventory:** `40` test Java files (`34` JUnit test classes) totaling `244` tests across unit, MockMvc, application service, Flyway/JPA, optimistic locking/retry, security/rate-limit, scoped API-key auth, HTTP idempotency backend/filter, observability, cache serialization/eviction, live Redis integration, and ArchUnit rules.
 
 ### Running the Default Local Suite (H2 PostgreSQL Mode)
 
@@ -96,9 +96,9 @@ Uses [`src/test/resources/application.yaml`](../src/test/resources/application.y
 ```
 
 In this default mode:
-- `229` tests execute and pass (`28` ArchUnit rules + unit + MockMvc + JPA/Flyway + retry + observability + rate-limit tests).
-- `3` tests are environment-guarded and skipped locally:
-  - `2` tests in [`RedisIntegrationTest.java`](../src/test/java/com/themis/engine/infrastructure/RedisIntegrationTest.java) (guarded by `@EnabledIfEnvironmentVariable(named = "SPRING_CACHE_TYPE", matches = "redis")`).
+- `240` tests execute and pass (`28` ArchUnit rules + unit + MockMvc + JPA/Flyway + retry + observability + rate-limit + scoped auth + idempotency tests).
+- `4` tests are environment-guarded and skipped locally:
+  - `3` tests in [`RedisIntegrationTest.java`](../src/test/java/com/themis/engine/infrastructure/RedisIntegrationTest.java) (guarded by `@EnabledIfEnvironmentVariable(named = "SPRING_CACHE_TYPE", matches = "redis")`).
   - `1` test in [`ThemisEngineApplicationTests.java`](../src/test/java/com/themis/engine/ThemisEngineApplicationTests.java) (`@Disabled("Requires Docker environment for Testcontainers")`).
 
 ### Opt-In Local Testcontainers Suite (Docker PostgreSQL 15 + Redis 7)
@@ -141,6 +141,6 @@ THEMIS_TRUST_FORWARDED_HEADERS=true \
 On every push or pull request to `main`, GitHub Actions runs on `ubuntu-latest` with Temurin JDK 21 and live `postgres:15-alpine` + `redis:7-alpine` service containers:
 
 1. **Verifies containers** with `pg_isready` and `redis-cli ping`.
-2. **Full test run against PostgreSQL 15:** `./mvnw -B clean test` with `SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.postgresql.Driver`, `SPRING_CACHE_TYPE=simple`, and `THEMIS_RATE_LIMIT_STORE=memory`.
-3. **Live Redis + PostgreSQL integration run:** `./mvnw -B test -Dtest=RedisIntegrationTest` with `SPRING_CACHE_TYPE=redis`, `THEMIS_RATE_LIMIT_STORE=redis`, and `MANAGEMENT_HEALTH_REDIS_ENABLED=true`.
+2. **Full test run against PostgreSQL 15:** `./mvnw -B clean test` with `SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.postgresql.Driver`, `SPRING_CACHE_TYPE=simple`, `THEMIS_RATE_LIMIT_STORE=memory`, and `THEMIS_IDEMPOTENCY_STORE=memory`.
+3. **Live Redis + PostgreSQL integration run:** `./mvnw -B test -Dtest=RedisIntegrationTest` with `SPRING_CACHE_TYPE=redis`, `THEMIS_RATE_LIMIT_STORE=redis`, `THEMIS_IDEMPOTENCY_STORE=redis`, and `MANAGEMENT_HEALTH_REDIS_ENABLED=true`.
 4. **Uploads Surefire reports** (`target/surefire-reports/`) as workflow artifacts on failure.

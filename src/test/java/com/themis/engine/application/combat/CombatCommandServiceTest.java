@@ -6,6 +6,10 @@ import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.AttackResult;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
+import com.themis.engine.domain.CombatantType;
+import com.themis.engine.domain.Encounter;
+import com.themis.engine.domain.EncounterParticipant;
+import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.ResourceNotFoundException;
 import com.themis.engine.domain.RuleEngine;
 import com.themis.engine.domain.Weapon;
@@ -209,6 +213,56 @@ class CombatCommandServiceTest {
         var order2 = inOrder(characterStore);
         order2.verify(characterStore).save(alpha);
         order2.verify(characterStore).save(zeta);
+    }
+
+    @Test
+    void encounterScopedAttackEnforcesActiveStatusMembershipAndTurnOwnership() {
+        CharacterStore characterStore = mock(CharacterStore.class);
+        EncounterStore encounterStore = mock(EncounterStore.class);
+        RuleEngine ruleEngine = mock(RuleEngine.class);
+        RandomGenerator random = mock(RandomGenerator.class);
+
+        Character valeros = character("valeros", "Valeros");
+        Character goblin = character("goblin", "Goblin");
+        Weapon sword = new Weapon("sword", "Longsword", WeaponType.MELEE, java.util.Map.of(), DiceRoll.parse("1d8"), 19, 2);
+        valeros.equipWeapon(sword);
+        goblin.equipWeapon(sword);
+
+        Encounter encounter = new Encounter("enc-1", "Skirmish");
+        encounter.addParticipant(new EncounterParticipant("valeros", CombatantType.CHARACTER, "Valeros", null, null, 2));
+        encounter.addParticipant(new EncounterParticipant("goblin", CombatantType.CHARACTER, "Goblin", null, null, 1));
+
+        when(characterStore.findFreshById("valeros")).thenReturn(Optional.of(valeros));
+        when(characterStore.findFreshById("goblin")).thenReturn(Optional.of(goblin));
+        when(encounterStore.findFreshById("enc-1")).thenReturn(Optional.of(encounter));
+        when(ruleEngine.evaluateAttack(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            .thenReturn(new AttackResult(true, false, 16, 0, 5, "Hit"));
+
+        CombatCommandService service = new CombatCommandService(characterStore, encounterStore, ruleEngine, random, null);
+
+        // 1. PENDING encounter rejects encounter-scoped attack
+        assertThatThrownBy(() -> service.resolveAttack(new ResolveAttackCommand("valeros", "goblin", "sword", 14, "enc-1")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("PENDING");
+
+        // Start encounter with valeros first (roll 18 vs 10)
+        encounter.start(java.util.Map.of("valeros", 18, "goblin", 10), RandomGenerator.getDefault(), id -> 0);
+
+        // 2. Goblin attacking out of turn fails with ActionNotAvailableException
+        assertThatThrownBy(() -> service.resolveAttack(new ResolveAttackCommand("goblin", "valeros", "sword", 14, "enc-1")))
+            .isInstanceOf(ActionNotAvailableException.class)
+            .hasMessageContaining("Cannot attack out of turn");
+
+        // 3. Outsider target fails with IllegalStateException
+        assertThatThrownBy(() -> service.resolveAttack(new ResolveAttackCommand("valeros", "outsider", "sword", 14, "enc-1")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("not a character participant");
+
+        // 4. Active participant Valeros attacking Goblin succeeds
+        AttackResult result = service.resolveAttack(new ResolveAttackCommand("valeros", "goblin", "sword", 14, "enc-1"));
+        org.assertj.core.api.Assertions.assertThat(result.isHit()).isTrue();
+        verify(characterStore).save(goblin);
+        verify(characterStore).save(valeros);
     }
 
     private Character character(String id, String name) {

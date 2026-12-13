@@ -15,8 +15,10 @@ import com.themis.engine.domain.ModifierSource;
 import com.themis.engine.domain.ModifierType;
 import com.themis.engine.domain.SourceType;
 import com.themis.engine.domain.StatType;
+import com.themis.engine.infrastructure.security.IdempotencyFilter;
 import com.themis.engine.infrastructure.security.RateLimitBackend;
 import com.themis.engine.infrastructure.security.RateLimitFilter;
+import com.themis.engine.infrastructure.security.RedisIdempotencyBackend;
 import com.themis.engine.infrastructure.security.RedisRateLimitBackend;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +42,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -81,10 +84,12 @@ class RedisIntegrationTest {
     private MockMvc mockMvc;
 
     @BeforeEach
-    void clearRedisRateLimitKeys() {
-        Set<String> keys = redisTemplate.keys("themis:ratelimit:*");
-        if (keys != null && !keys.isEmpty()) {
-            redisTemplate.delete(keys);
+    void clearRedisKeys() {
+        for (String pattern : List.of("themis:ratelimit:*", RedisIdempotencyBackend.KEY_PREFIX + "*")) {
+            Set<String> keys = redisTemplate.keys(pattern);
+            if (keys != null && !keys.isEmpty()) {
+                redisTemplate.delete(keys);
+            }
         }
     }
 
@@ -169,5 +174,24 @@ class RedisIntegrationTest {
             .andExpect(status().isTooManyRequests())
             .andExpect(header().string(RateLimitFilter.HEADER_RATE_LIMIT_REMAINING, "0"))
             .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+    }
+
+    @Test
+    void redisIdempotencyBackendDeduplicatesMutationsAcrossLiveRedis() throws Exception {
+        mockMvc.perform(post("/api/v1/encounters")
+                .header("X-API-KEY", "default-dev-key")
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "redis-idem-enc-1")
+                .contentType("application/json")
+                .content("{\"name\":\"Redis Idempotent Encounter\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(header().doesNotExist(IdempotencyFilter.HEADER_IDEMPOTENT_REPLAYED));
+
+        mockMvc.perform(post("/api/v1/encounters")
+                .header("X-API-KEY", "default-dev-key")
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "redis-idem-enc-1")
+                .contentType("application/json")
+                .content("{\"name\":\"Redis Idempotent Encounter\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(header().string(IdempotencyFilter.HEADER_IDEMPOTENT_REPLAYED, "true"));
     }
 }

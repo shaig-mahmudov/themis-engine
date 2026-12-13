@@ -1,6 +1,6 @@
 # Themis Engine Project Report
 
-**Assessment date:** 2026-12-11  
+**Assessment date:** 2026-12-13  
 **Application version:** `0.0.1-SNAPSHOT`
 
 ## Executive summary
@@ -28,9 +28,9 @@ Repository snapshot metrics:
 
 | Measure | Count |
 | --- | ---: |
-| Main Java source files | 101 |
-| Test Java source files | 37 |
-| REST endpoint methods | 30 |
+| Main Java source files | 111 |
+| Test Java source files | 40 |
+| REST endpoint methods | 32 (29 canonical `/api/v1`, 3 deprecated legacy `/api`) |
 | Flyway migrations | 9 (8 SQL, 1 Java) |
 | Standalone ADRs | 5 |
 | ArchUnit guardrail tests | 28 |
@@ -50,7 +50,7 @@ The application acts as a deterministic rules referee and state manager for char
 - attack resolution, natural 1/20 rules, critical threats, confirmation, and damage;
 - encounter creation, participants, hybrid initiative, turn order, rounds, and turn reset;
 - PostgreSQL persistence, Flyway schema management, and Redis caching;
-- API-key authentication, per-IP rate limiting, health checks, and JSON logs;
+- API-key authentication with `READ`/`WRITE`/`METRICS` scopes and zero-downtime key rotation (`THEMIS_API_KEYS`), HTTP `Idempotency-Key` deduplication, per-IP rate limiting, `/api/v1` versioning, paginated list/search, health checks, and JSON logs;
 - Docker packaging, Docker Compose, and GitHub Actions CI.
 
 Not yet implemented despite appearing in the original roadmap:
@@ -58,8 +58,7 @@ Not yet implemented despite appearing in the original roadmap:
 - WebSocket/STOMP endpoints or real-time event publication (removed unused starter dependency until domain events are ready);
 - a comprehensive Pathfinder content catalog for classes, feats, spells, prerequisites, and monsters;
 - spatial/grid rules, maneuvers, attacks of opportunity, resistances, or saving-throw resolution;
-- user/tenant identity, authorization roles, or API-key rotation;
-- list/search endpoints with pagination.
+- user/tenant identity accounts (beyond key-scoped `READ`/`WRITE`/`METRICS` machine API keys and rotation).
 
 ## Technology profile
 
@@ -72,7 +71,7 @@ Not yet implemented despite appearing in the original roadmap:
 | Schema management | Flyway SQL and Java migrations |
 | Cache | Spring Cache with deterministic JSON snapshots in Redis (`themis:cache:v1:` key prefix, `TransactionAwareCacheDecorator` + immediate rollback eviction); `simple` cache in local default tests |
 | Traffic control | Distributed Redis Lua rate limiter with local Bucket4j `InMemoryRateLimitBackend` fallback and right-hop `X-Forwarded-For` support |
-| Observability | Spring Actuator (`/actuator/health` public, `/actuator/prometheus` API-key protected), Micrometer Prometheus registry, retry-safe operation metrics, Logstash JSON logs with MDC |
+| Observability | Spring Actuator (`/actuator/health` public, `/actuator/prometheus` `METRICS`-scoped API-key protected), Micrometer Prometheus registry, retry-safe operation metrics, Logstash JSON logs with MDC and `X-Correlation-Id` |
 | Tests | JUnit 5, Spring Boot Test, MockMvc, H2 PostgreSQL mode, PostgreSQL 15 + Redis 7 CI service containers, Testcontainers scaffolding |
 | Delivery | Maven Wrapper (`byte-buddy-agent` Surefire wiring), multi-stage Docker build (`target/themis-engine.jar`), Docker Compose, GitHub Actions |
 
@@ -91,7 +90,7 @@ flowchart LR
     Adapters --> Cache["Spring Cache / Redis"]
     Adapters --> JPA["Spring Data JPA / Hibernate"]
     JPA --> PostgreSQL[(PostgreSQL)]
-    Flyway["Flyway V1–V8"] --> PostgreSQL
+    Flyway["Flyway V1–V9"] --> PostgreSQL
 ```
 
 ### Package responsibilities
@@ -134,54 +133,56 @@ Encounters accept characters and generic combatants, combine manual and generate
 
 ## REST API inventory
 
-All `/api/**` routes and `/actuator/prometheus` require the `X-API-KEY` header. Only `/actuator/health`, `/actuator/health/**`, and `/error` are always public, and OpenAPI routes (`/v3/api-docs`, `/swagger-ui.html`) are public when `THEMIS_OPENAPI_ENABLED=true`. See [API Reference](API_REFERENCE.md) for full request/response schemas, validation constraints, and error contracts.
+All `/api/**` routes and `/actuator/prometheus` require the `X-API-KEY` header (`GET`/`HEAD /api/**` require `READ`, mutating `/api/**` require `WRITE`, `/actuator/prometheus` requires `METRICS`; `THEMIS_API_KEY` grants all scopes). Only `/actuator/health`, `/actuator/health/**`, and `/error` are always public, and OpenAPI routes (`/v3/api-docs`, `/swagger-ui.html`) are public when `THEMIS_OPENAPI_ENABLED=true`. Canonical routes live under `/api/v1/**` with unversioned `/api/**` backward-compatibility aliases, while the three deprecated `POST /unequip-*` endpoints are isolated in `LegacyCharacterController` under `/api/characters` only (returning `Deprecation: true`). Mutating `POST /api/**` routes support `Idempotency-Key` deduplication. See [API Reference](API_REFERENCE.md) for full request/response schemas, validation constraints, and error contracts.
 
-### Characters: `/api/characters` (21 endpoints)
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/api/characters` | Create a character |
-| GET | `/api/characters/{id}` | Read computed character state |
-| DELETE | `/api/characters/{id}` | Delete a character |
-| POST | `/api/characters/{id}/equip-item` | Equip a generic item |
-| POST | `/api/characters/{id}/unequip-item?itemId=…` | Unequip an item by ID |
-| DELETE | `/api/characters/{id}/items/{itemId}` | Unequip an item (REST resource style) |
-| POST | `/api/characters/{id}/equip-weapon` | Equip a weapon |
-| POST | `/api/characters/{id}/unequip-weapon?weaponId=…` | Unequip a weapon by ID |
-| DELETE | `/api/characters/{id}/weapons/{weaponId}` | Unequip a weapon (REST resource style) |
-| POST | `/api/characters/{id}/equip-armor` | Equip armor |
-| POST | `/api/characters/{id}/unequip-armor?armorId=…` | Unequip armor by ID |
-| DELETE | `/api/characters/{id}/armors/{armorId}` | Unequip armor (REST resource style) |
-| POST | `/api/characters/{id}/apply-condition` | Apply a condition |
-| DELETE | `/api/characters/{id}/conditions/{conditionId}` | Remove an active condition by ID |
-| POST | `/api/characters/{id}/rest` | Reset actions, restore spell slots, and heal fully |
-| POST | `/api/characters/{id}/damage?amount=…` | Apply damage |
-| POST | `/api/characters/{id}/heal?amount=…` | Heal damage |
-| POST | `/api/characters/{id}/start-turn` | Reset action state and tick conditions |
-| POST | `/api/characters/{id}/consume-action?type=…` | Consume an action |
-| POST | `/api/characters/{id}/spellcasting` | Configure spellcasting and slots |
-| POST | `/api/characters/{id}/spellcasting/consume-slot?spellLevel=…` | Consume one spell slot |
-
-### Combat: `/api/combat` (1 endpoint)
+### Characters: `/api/v1/characters` (and `/api/characters`) — 22 endpoints (19 canonical + 3 legacy deprecated)
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/api/combat/attack` | Resolve an attack and persist both combatants |
+| GET | `/api/v1/characters?name=&page=&size=` | Paginated character search (optional name substring filter) |
+| POST | `/api/v1/characters` | Create a character |
+| GET | `/api/v1/characters/{id}` | Read computed character state |
+| DELETE | `/api/v1/characters/{id}` | Delete a character |
+| POST | `/api/v1/characters/{id}/equip-item` | Equip a generic item |
+| POST | `/api/characters/{id}/unequip-item?itemId=…` | *(Legacy deprecated)* Unequip an item (`LegacyCharacterController`, `Deprecation: true`) |
+| DELETE | `/api/v1/characters/{id}/items/{itemId}` | Unequip an item (REST resource style) |
+| POST | `/api/v1/characters/{id}/equip-weapon` | Equip a weapon |
+| POST | `/api/characters/{id}/unequip-weapon?weaponId=…` | *(Legacy deprecated)* Unequip a weapon (`LegacyCharacterController`, `Deprecation: true`) |
+| DELETE | `/api/v1/characters/{id}/weapons/{weaponId}` | Unequip a weapon (REST resource style) |
+| POST | `/api/v1/characters/{id}/equip-armor` | Equip armor |
+| POST | `/api/characters/{id}/unequip-armor?armorId=…` | *(Legacy deprecated)* Unequip armor (`LegacyCharacterController`, `Deprecation: true`) |
+| DELETE | `/api/v1/characters/{id}/armors/{armorId}` | Unequip armor (REST resource style) |
+| POST | `/api/v1/characters/{id}/apply-condition` | Apply a condition |
+| DELETE | `/api/v1/characters/{id}/conditions/{conditionId}` | Remove an active condition by ID |
+| POST | `/api/v1/characters/{id}/rest` | Reset actions, restore spell slots, and heal fully |
+| POST | `/api/v1/characters/{id}/damage?amount=…` | Apply damage |
+| POST | `/api/v1/characters/{id}/heal?amount=…` | Heal damage |
+| POST | `/api/v1/characters/{id}/start-turn` | Reset action state and tick conditions |
+| POST | `/api/v1/characters/{id}/consume-action?type=…` | Consume an action |
+| POST | `/api/v1/characters/{id}/spellcasting` | Configure spellcasting and slots |
+| POST | `/api/v1/characters/{id}/spellcasting/consume-slot?spellLevel=…` | Consume one spell slot |
 
-### Encounters: `/api/encounters` (8 endpoints)
+### Combat: `/api/v1/combat` (and `/api/combat`) — 1 endpoint
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/api/encounters` | Create an encounter |
-| GET | `/api/encounters/{id}` | Read encounter state |
-| DELETE | `/api/encounters/{id}` | Delete an encounter |
-| POST | `/api/encounters/{id}/participants` | Add a participant |
-| DELETE | `/api/encounters/{id}/participants/{combatantId}` | Remove a participant |
-| POST | `/api/encounters/{id}/start` | Roll/accept initiative and start |
-| POST | `/api/encounters/{id}/next-turn` | Advance active participant/round |
-| POST | `/api/encounters/{id}/end` | End an encounter |
+| POST | `/api/v1/combat/attack` | Resolve an attack (optionally validating `ACTIVE` `encounterId` turn ownership) and persist combatants |
 
-The API provides `ETag` response headers and optional `If-Match` preconditions (`412 Precondition Failed`) on Character and Encounter mutations, symmetric `DELETE` endpoints, OpenAPI 3 documentation (`/v3/api-docs`, `/swagger-ui.html`), and `400`/`401`/`404`/`409`/`412`/`429`/`500` error contracts. Deleting a character participating in a `PENDING` or `ACTIVE` encounter returns `409 Conflict`. List/search pagination and HTTP idempotency keys remain future API backlog items. Character IDs come from callers, while encounter IDs are generated by the server.
+### Encounters: `/api/v1/encounters` (and `/api/encounters`) — 9 endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/encounters?status=&page=&size=` | Paginated encounter search (optional `status` filter) |
+| POST | `/api/v1/encounters` | Create an encounter |
+| GET | `/api/v1/encounters/{id}` | Read encounter state |
+| DELETE | `/api/v1/encounters/{id}` | Delete an encounter |
+| POST | `/api/v1/encounters/{id}/participants` | Add a participant |
+| DELETE | `/api/v1/encounters/{id}/participants/{combatantId}` | Remove a participant |
+| POST | `/api/v1/encounters/{id}/start` | Roll/accept initiative and start |
+| POST | `/api/v1/encounters/{id}/next-turn` | Advance active participant/round |
+| POST | `/api/v1/encounters/{id}/end` | End an encounter |
+
+The API provides `ETag` response headers and optional `If-Match` preconditions (`412 Precondition Failed`) on Character and Encounter mutations, HTTP `Idempotency-Key` deduplication on `POST /api/**` mutations, paginated list/search endpoints, symmetric `DELETE` endpoints, OpenAPI 3 documentation (`/v3/api-docs`, `/swagger-ui.html`), and `400`/`401`/`403`/`404`/`409`/`412`/`429`/`500` error contracts. Deleting a character participating in a `PENDING` or `ACTIVE` encounter returns `409 Conflict`. Character IDs come from callers, while encounter IDs are generated by the server.
 
 ## Persistence and cache design
 
@@ -205,50 +206,47 @@ Repository adapters use `@Cacheable` on reads (`findById`) and `@CachePut` / `@C
 
 ## Security and operational posture
 
-Implemented safeguards include stateless security, API-key validation for `/api/**` and `/actuator/prometheus` (only `/actuator/health` and `/error` are always public, with OpenAPI toggled via `THEMIS_OPENAPI_ENABLED`), request validation via `ModifierDto`/`ModifierSourceDto`, consistent business-error responses (`400`, `401`, `404`, `409`, `412`, `429`, `500` with correlation ID), a non-root runtime container user with `HEALTHCHECK`, JSON logs with MDC, and distributed Redis rate limiting with right-hop `X-Forwarded-For` support.
+Implemented safeguards include stateless security, SHA-256 constant-time API-key validation with `READ`/`WRITE`/`METRICS` scopes and multi-key rotation (`THEMIS_API_KEYS`), HTTP `Idempotency-Key` deduplication for `/api/**` mutations, request validation via `ModifierDto`/`ModifierSourceDto`, consistent business-error responses (`400`, `401`, `403`, `404`, `409`, `412`, `429`, `500` with correlation ID), a non-root runtime container user with `HEALTHCHECK`, JSON logs with MDC, and distributed Redis rate limiting with right-hop `X-Forwarded-For` support.
 
 Remaining production considerations:
 
-1. Ensure strong non-default `THEMIS_API_KEY` and `SPRING_DATASOURCE_PASSWORD` values are supplied in production (`.env.example` and `docker-compose.override.yml` enforce explicit values).
-2. Add user/tenant authentication and API-key rotation if multi-tenant access control is introduced.
-3. Add explicit idempotency keys for non-idempotent retried HTTP requests at the edge.
+1. Ensure strong non-default `THEMIS_API_KEY` / `THEMIS_API_KEYS` and `SPRING_DATASOURCE_PASSWORD` values are supplied in production (`.env.example` and `docker-compose.override.yml` enforce explicit values).
+2. Add end-user/tenant identity tokens (e.g., JWT/OIDC) if multi-tenant human user ownership rules are introduced.
 
 The Docker image uses a two-stage build (`target/themis-engine.jar`), a non-root Alpine JRE, and a container `HEALTHCHECK`. Compose waits for PostgreSQL and Redis health and boots standalone cleanly with explicit CORS/rate-limit settings.
 
 ## Test and quality assessment
 
-The suite covers domain rules, application command/query services, controller behavior, `ETag`/`If-Match` preconditions, API mapper validation, security and rate-limit filters, optimistic-locking concurrency retries, JPA adapter round trips with cache eviction, live Redis 7 + PostgreSQL 15 integration (in CI), and 28 ArchUnit boundary rules. Flyway validates all eight migrations.
+The suite covers domain rules, application command/query services, controller behavior, `ETag`/`If-Match` preconditions, HTTP `Idempotency-Key` deduplication, paginated list/search queries, encounter-aware combat enforcement, API mapper validation, security/scope/rate-limit filters, optimistic-locking concurrency retries, JPA adapter round trips with cache eviction, live Redis 7 + PostgreSQL 15 integration (in CI), and 28 ArchUnit boundary rules. Flyway validates all nine migrations.
 
 ## Risks and improvement priorities
 
 ### Remaining product/API backlog
 
-- Add list/search endpoints with pagination.
-- Add idempotency keys for mutating commands at the HTTP boundary.
-- Separate authentication identities and authorization scopes if multiple clients/users are planned.
+- Add multi-tenant user identity / ownership policies if distinct end-user tenants share one deployment.
 - Publish domain events for character/encounter changes before adding real-time WebSocket/SSE delivery.
+- Decompose `Character` into focused internal components (`StatBlock`, `HealthState`, `EquipmentLoadout`, `EffectCollection`, `SpellcastingCollection`).
 - Expand Pathfinder rules coverage incrementally (contextual AC, maneuvers, resistances, multiclass spellcasting) behind ADRs.
 
 ## Documentation accuracy
 
-This report reflects the current `main` codebase after P1/P2/P3 hardening (refreshed `2026-12-11`). Supporting documentation includes:
+This report reflects the current `main` codebase after P0/P1/P2 hardening (refreshed `2026-12-13`). Supporting documentation includes:
 
 - [README](../README.md) — current architecture, quickstart, capabilities, and documentation index
-- [API Reference](API_REFERENCE.md) — full HTTP endpoint inventory (30 endpoints), DTO schemas, validation, `ETag`/`If-Match`, retry semantics, and error contracts
+- [API Reference](API_REFERENCE.md) — full HTTP endpoint inventory (32 endpoints: 29 canonical `/api/v1` + 3 legacy deprecated), DTO schemas, validation, `Idempotency-Key`, `ETag`/`If-Match`, retry semantics, and error contracts
 - [Rules Engine Guide](RULES_ENGINE.md) — implemented Pathfinder 1e domain mechanics and scope boundaries
-- [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md) — environment variables, Docker Compose, security, Redis caching/rate limiting, logging, and Prometheus metrics
-- [Development & Testing](DEVELOPMENT_AND_TESTING.md) — layer structure, 28 ArchUnit rules, Flyway `V1`–`V8`, local/CI test execution
+- [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md) — environment variables, Docker Compose, security scopes/rotation, Redis caching/rate limiting/idempotency, logging, and Prometheus metrics
+- [Development & Testing](DEVELOPMENT_AND_TESTING.md) — layer structure, 28 ArchUnit rules, Flyway `V1`–`V9`, local/CI test execution
 - [Implementation Walkthrough](../Walkthrough.md) — chronological history across Phases 1–13
 - [ADR Index](ADR/DECISIONS.md) — durable architecture decisions (`ADR-001` through `ADR-005`)
 - [Architecture & Logic Roadmap](ARCHITECTURE_AND_LOGIC_ROADMAP.md) — phased future delivery plan
 
 ## Recommended delivery sequence
 
-1. **Make local verification production-representative:** CI runs against PostgreSQL 15 and Redis 7 containers, while local `mvnw test` defaults to H2 and `simple` cache; optionally add a local PostgreSQL Maven profile or enable Testcontainers by default where Docker is available.
-2. **Complete edge API ergonomics:** Add HTTP idempotency keys for non-idempotent retried mutations (`POST /api/combat/attack`, `damage`, `next-turn`), list/search endpoints with pagination, and explicit API versioning policy.
-3. **Add real-time delivery deliberately:** Introduce committed domain events first, then WebSocket/SSE projections.
-4. **Multi-tenant / role auth (if required):** Separate authentication identities, authorization scopes, and API-key rotation when serving untrusted or multi-tenant clients.
-5. **Expand Pathfinder scope:** Add contextual AC, combat maneuvers, resistances/DR, and multiclass spellcasting behind tests and new ADRs.
+1. **Add real-time delivery deliberately:** Introduce committed domain events (`@TransactionalEventListener(phase = AFTER_COMMIT)`) first, then WebSocket/SSE projections and an append-only combat audit log.
+2. **Decompose `Character` internal model:** Extract `StatBlock`, `HealthState`, `EquipmentLoadout`, `EffectCollection`, and `SpellcastingCollection` behind the `Character` aggregate boundary.
+3. **Multi-tenant user identity (if required):** Layer per-tenant user claims (JWT/OIDC) on top of the existing key-scoped API boundary when serving multiple isolated end-user tenants.
+4. **Expand Pathfinder scope:** Add contextual AC, combat maneuvers, resistances/DR, and multiclass spellcasting behind tests and new ADRs.
 
 ## Build and run notes
 
@@ -267,4 +265,4 @@ The application listens on port `8080`; PostgreSQL and Redis default to `5432` a
 
 ## Conclusion
 
-Themis Engine has a credible, tested core with strict separation between HTTP contracts, application orchestration, framework-free domain rules, and persistence/cache adapters. Aggregates are versioned and conflict-safe (`@Version`, `ETag`/`If-Match`, `@Retryable`), Redis caching uses deterministic immutable snapshots with immediate rollback eviction and resilient fallback, OpenAPI 3 and Prometheus observability are in place, and 28 ArchUnit guardrails enforce architectural boundaries on every build. The next high-value milestones are HTTP idempotency keys, list/search pagination, domain events before real-time delivery, and incremental Pathfinder rule expansion.
+Themis Engine has a credible, tested core with strict separation between HTTP contracts, application orchestration, framework-free domain rules, and persistence/cache adapters. Aggregates are versioned and conflict-safe (`@Version`, `ETag`/`If-Match`, `@Retryable`), Redis caching uses deterministic immutable snapshots with immediate rollback eviction and resilient fallback, `/api/v1` versioning with `Idempotency-Key` deduplication and scoped multi-key authentication secures the HTTP boundary, OpenAPI 3 and Prometheus observability are in place, and 28 ArchUnit guardrails enforce architectural boundaries on every build. The next high-value milestones are internal `Character` decomposition, committed domain events for real-time delivery, and incremental Pathfinder rule expansion.

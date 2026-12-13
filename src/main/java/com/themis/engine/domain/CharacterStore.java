@@ -34,4 +34,9 @@ public interface CharacterStore {
      * @return true if the character existed and was deleted, false otherwise
      */
     boolean deleteById(String id);
+
+    /**
+     * Returns a deterministic page of characters optionally filtered by case-insensitive name substring.
+     */
+    PageResult<Character> findPage(String nameQuery, int page, int size);
 }

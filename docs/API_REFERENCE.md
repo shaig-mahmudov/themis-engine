@@ -3,7 +3,7 @@
 **Application Version:** `0.0.1-SNAPSHOT`  
 **Last Updated:** 2026-12-11
 
-This document describes the complete HTTP contract exposed by Themis Engine across its **30 REST endpoints** (`21` Character, `1` Combat, `8` Encounter) plus operational and OpenAPI routes.
+This document describes the complete HTTP contract exposed by Themis Engine across its **32 REST endpoints** (`19` Character v1/unversioned + `3` legacy deprecated unequip routes, `1` Combat, `9` Encounter) plus operational and OpenAPI routes. Canonical routes are versioned under `/api/v1/**`, with `/api/**` aliases preserved for backwards compatibility.
 
 ---
 
@@ -18,23 +18,27 @@ This document describes the complete HTTP contract exposed by Themis Engine acro
 
 ---
 
-## 2. Authentication, CORS & Rate Limiting
+## 2. Authentication, Scopes, CORS & Rate Limiting
 
-### Authentication (`X-API-KEY`)
-All `/api/**` endpoints and `/actuator/prometheus` require the `X-API-KEY` HTTP header, validated in [`ApiKeyAuthFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/ApiKeyAuthFilter.java) using constant-time byte comparison (`MessageDigest.isEqual`).
+### Authentication (`X-API-KEY`) & Scopes
+All `/api/**` endpoints and `/actuator/prometheus` require the `X-API-KEY` HTTP header, validated in [`ApiKeyAuthFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/ApiKeyAuthFilter.java) against SHA-256 digests in [`ApiKeyRegistry.java`](../src/main/java/com/themis/engine/infrastructure/security/ApiKeyRegistry.java) using constant-time byte comparison (`MessageDigest.isEqual`):
+- **`THEMIS_API_KEY`:** Optional legacy full-access key (`keyId = "default"`, scopes `READ,WRITE,METRICS`).
+- **`THEMIS_API_KEYS`:** Semicolon-separated scoped keys (`<keyId>:<secretOrSha256>:<scopes>;...`) supporting simultaneous active keys for zero-downtime rotation and pre-hashed `sha256:<64-hex>` secrets.
 
-| Route Pattern | Access Policy |
-| --- | --- |
-| `/actuator/health`, `/actuator/health/**`, `/error` | Always public (`permitAll`) |
-| `/v3/api-docs`, `/v3/api-docs/**`, `/swagger-ui.html`, `/swagger-ui/**` | Public when `THEMIS_OPENAPI_ENABLED=true`; requires `X-API-KEY` when `false` |
-| `/api/**`, `/actuator/prometheus`, all other routes | Requires valid `X-API-KEY` header (`401 Unauthorized` if missing or invalid) |
+| Route Pattern | Access Policy | Required Scope |
+| --- | --- | --- |
+| `/actuator/health`, `/actuator/health/**`, `/error` | Always public (`permitAll`) | — |
+| `/v3/api-docs`, `/v3/api-docs/**`, `/swagger-ui.html`, `/swagger-ui/**` | Public when `THEMIS_OPENAPI_ENABLED=true`; authenticated when `false` | `READ` or `METRICS` (when private) |
+| `GET` / `HEAD` `/api/v1/**` & `/api/**` | Requires valid `X-API-KEY` (`401` if invalid/missing, `403` if missing scope) | `READ` |
+| Mutating `POST` / `PUT` / `PATCH` / `DELETE` `/api/v1/**` & `/api/**` | Requires valid `X-API-KEY` | `WRITE` |
+| `/actuator/prometheus` | Requires valid `X-API-KEY` | `METRICS` |
 
 ### CORS Policy & Request Correlation
 Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/security/SecurityConfiguration.java) and [`CorrelationIdFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/CorrelationIdFilter.java):
 - **Allowed Origins:** Explicit non-empty allowlist from `THEMIS_CORS_ALLOWED_ORIGINS` (startup fails if blank or `*`).
 - **Allowed Methods:** `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
-- **Allowed Headers:** `Content-Type`, `X-API-KEY`, `If-Match`, `X-Correlation-Id`.
-- **Exposed Headers:** `ETag`, `X-RateLimit-Remaining`, `X-Correlation-Id`.
+- **Allowed Headers:** `Content-Type`, `X-API-KEY`, `If-Match`, `X-Correlation-Id`, `Idempotency-Key`.
+- **Exposed Headers:** `ETag`, `X-RateLimit-Remaining`, `X-Correlation-Id`, `Idempotent-Replayed`, `Deprecation`.
 - **Credentials:** Disabled (`allowCredentials = false`), `maxAge = 3600` seconds.
 - **Request Correlation (`X-Correlation-Id`):** Every request receives a correlation ID (echoing valid client-supplied `X-Correlation-Id` values matching `^[A-Za-z0-9._-]{1,128}$` or generating a UUID otherwise), returned in the `X-Correlation-Id` response header, stored in SLF4J MDC (`correlationId`), and reused in `500 Internal Server Error` `details`.
 
@@ -61,14 +65,20 @@ All three application command services (`CharacterCommandService`, `CombatComman
 - **Deterministic Roll Replay:** `CombatCommandService` (`resolveAttack`) and `EncounterCommandService` (`startEncounter`) record generated random rolls in Spring's `RetryContext` (`ReplayingRandom`) and replay them on retry so a conflicted attack or initiative roll produces the same sequence instead of rerolling.
 - **Exhausted Retries:** Returns `409 Conflict` (`"The resource was modified by another request. Reload the latest state and retry."`).
 
+### HTTP `Idempotency-Key` Deduplication & Retry Safety
+[`IdempotencyFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/IdempotencyFilter.java) enforces safe retries on any `POST /api/**` or `POST /api/v1/**` mutation when the caller supplies an `Idempotency-Key` header (`1`–`128` characters matching `[A-Za-z0-9._:-]`):
+- Entries are scoped by `(keyId, method, path, Idempotency-Key)` and bound to a SHA-256 fingerprint of `(method, path, query/parameters, body)`.
+- **Successful `2xx` Replay:** Subsequent retries with the same `Idempotency-Key` and matching request replay the stored HTTP status, body, `ETag`, and `Content-Type` with `Idempotent-Replayed: true`.
+- **Conflicts:** Reusing an active key with a different payload/query returns `409 Conflict`; concurrent duplicate requests while the original is still executing return `409 Conflict`. Non-`2xx` responses release the key so corrected requests can retry.
+
 **Client retry safety by operation category:**
 
 | Operation Category | Safe to Retry Automatically? | Notes |
 | --- | --- | --- |
-| `GET /api/characters/{id}`, `GET /api/encounters/{id}` | Yes | Read-only, cached in Redis. |
-| Upsert-by-ID (`equip-item`, `equip-weapon`, `equip-armor`, `apply-condition`, `configureSpellcasting`) | Yes (with `If-Match`) | Re-applying the same ID replaces the existing entry rather than duplicating it. |
-| Removal / Deletion (`unequip-*`, `DELETE .../items\|weapons\|armors\|conditions`, `DELETE /characters/{id}`, `DELETE /encounters/{id}`) | Yes (with `If-Match` or expecting `404` on already-deleted aggregates) | Unequipping/removing a missing sub-item ID is a no-op that preserves the existing aggregate `version`/`ETag` without writing to the database; deleting a missing aggregate returns `404`. |
-| State-advancing mutations (`damage`, `heal`, `consume-action`, `consume-slot`, `start-turn`, `rest`, `POST /api/encounters/{id}/next-turn`, `POST /api/combat/attack`) | **No** (unless guarded by `If-Match` where supported) | Retrying without `If-Match` after an ambiguous network failure can apply damage, advance turns, or consume slots/actions twice. `POST /api/combat/attack` has no `If-Match` or idempotency-key support yet. |
+| `GET /api/v1/characters`, `GET /api/v1/characters/{id}`, `GET /api/v1/encounters`, `GET /api/v1/encounters/{id}` | Yes | Read-only. |
+| Upsert-by-ID (`equip-item`, `equip-weapon`, `equip-armor`, `apply-condition`, `configureSpellcasting`) | Yes (with `If-Match` or `Idempotency-Key`) | Re-applying the same ID replaces the existing entry rather than duplicating it. |
+| Removal / Deletion (`DELETE .../items\|weapons\|armors\|conditions`, `DELETE /characters/{id}`, `DELETE /encounters/{id}`) | Yes (with `If-Match` or expecting `404` on already-deleted aggregates) | Unequipping/removing a missing sub-item ID is a no-op that preserves the existing aggregate `version`/`ETag` without writing to the database; deleting a missing aggregate returns `404`. |
+| State-advancing mutations (`damage`, `heal`, `consume-action`, `consume-slot`, `start-turn`, `rest`, `POST .../next-turn`, `POST /api/v1/combat/attack`) | **Yes with `Idempotency-Key`** (or `If-Match` where supported) | Supply `Idempotency-Key` on `POST` mutations so network retries replay the first `2xx` outcome without applying damage, advancing turns, or consuming actions/slots twice. |
 
 ### Duplicate ID Behavior
 - **`POST /api/characters`:** Creating a character with an existing `id` returns `409 Conflict` (`ResourceAlreadyExistsException`).
@@ -79,14 +89,15 @@ All three application command services (`CharacterCommandService`, `CombatComman
 
 ## 4. Endpoint Inventory
 
-### 4.1 Characters (`/api/characters`) — 21 Endpoints
+### 4.1 Characters (`/api/v1/characters` and `/api/characters`) — 22 Endpoints (19 Current + 3 Legacy)
 
-All character endpoints are implemented in [`CharacterController.java`](../src/main/java/com/themis/engine/api/character/CharacterController.java). Responses return [`CharacterResponse`](../src/main/java/com/themis/engine/api/character/response/CharacterResponse.java) (plus `ETag`) unless noted otherwise.
+Current character endpoints live in [`CharacterController.java`](../src/main/java/com/themis/engine/api/character/CharacterController.java) (mapped under both `/api/v1/characters` and `/api/characters`). The 3 deprecated `POST /unequip-*` routes live in [`LegacyCharacterController.java`](../src/main/java/com/themis/engine/api/character/LegacyCharacterController.java) (exposed only on `/api/characters`, never `/api/v1/characters`, and emitting `Deprecation: true`). Responses return [`CharacterResponse`](../src/main/java/com/themis/engine/api/character/response/CharacterResponse.java) (plus `ETag`) unless noted otherwise.
 
 | Method | Path | Query Params / Body | `If-Match` | Success Status | Key Error Statuses |
 | --- | --- | --- | --- | --- | --- |
-| `POST` | `/api/characters` | Body: `CreateCharacterRequest` | No | `201 Created` | `400`, `409` (duplicate ID) |
-| `GET` | `/api/characters/{id}` | — | No | `200 OK` | `400`, `404` |
+| `POST` | `/api/v1/characters` | Body: `CreateCharacterRequest` | No | `201 Created` | `400`, `409` (duplicate ID) |
+| `GET` | `/api/v1/characters` | Query: `name` (optional, max 255), `page` (default `0`), `size` (`1`–`100`, default `20`) | No | `200 OK` (`PagedResponse<CharacterResponse>`) | `400` |
+| `GET` | `/api/v1/characters/{id}` | — | No | `200 OK` | `400`, `404` |
 | `DELETE` | `/api/characters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409` (active/pending encounter or lock conflict), `412` |
 | `POST` | `/api/characters/{id}/equip-item` | Body: `EquipItemRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `POST` | `/api/characters/{id}/unequip-item` *(deprecated)* | Query: `itemId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
@@ -107,22 +118,23 @@ All character endpoints are implemented in [`CharacterController.java`](../src/m
 | `POST` | `/api/characters/{id}/spellcasting` | Body: `ConfigureSpellcastingRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `POST` | `/api/characters/{id}/spellcasting/consume-slot` | Query: `spellLevel` (`0`–`9`) | Optional | `200 OK` | `400` (no feature / no slots / unconscious/dead), `404`, `409`, `412` |
 
-### 4.2 Combat (`/api/combat`) — 1 Endpoint
+### 4.2 Combat (`/api/v1/combat` and `/api/combat`) — 1 Endpoint
 
 Implemented in [`CombatController.java`](../src/main/java/com/themis/engine/api/combat/CombatController.java).
 
 | Method | Path | Body | `If-Match` | Success Status | Key Error Statuses |
 | --- | --- | --- | --- | --- | --- |
-| `POST` | `/api/combat/attack` | `ResolveAttackRequest` | No | `200 OK` (`AttackResponse`) | `400` (validation, weapon not equipped, unconscious/dead, standard action unavailable), `404` (attacker or target missing), `409` |
+| `POST` | `/api/v1/combat/attack` | `ResolveAttackRequest` (optional `encounterId`) | No (supports `Idempotency-Key`) | `200 OK` (`AttackResponse`) | `400` (validation, weapon not equipped, unconscious/dead, standard action unavailable, out-of-turn or non-active/non-member `encounterId`), `404` (attacker, target, or encounter missing), `409` |
 
-### 4.3 Encounters (`/api/encounters`) — 8 Endpoints
+### 4.3 Encounters (`/api/v1/encounters` and `/api/encounters`) — 9 Endpoints
 
 Implemented in [`EncounterController.java`](../src/main/java/com/themis/engine/api/encounter/EncounterController.java). Encounter IDs are server-generated UUIDs. Responses return [`EncounterResponse`](../src/main/java/com/themis/engine/api/encounter/response/EncounterResponse.java) (plus `ETag`) unless noted otherwise.
 
-| Method | Path | Body | `If-Match` | Success Status | Key Error Statuses |
+| Method | Path | Body / Query | `If-Match` | Success Status | Key Error Statuses |
 | --- | --- | --- | --- | --- | --- |
-| `POST` | `/api/encounters` | `CreateEncounterRequest` | No | `201 Created` | `400` |
-| `GET` | `/api/encounters/{id}` | — | No | `200 OK` | `400`, `404` |
+| `POST` | `/api/v1/encounters` | Body: `CreateEncounterRequest` | No | `201 Created` | `400` |
+| `GET` | `/api/v1/encounters` | Query: `status` (optional `EncounterStatus`), `page` (default `0`), `size` (`1`–`100`, default `20`) | No | `200 OK` (`PagedResponse<EncounterResponse>`) | `400` |
+| `GET` | `/api/v1/encounters/{id}` | — | No | `200 OK` | `400`, `404` |
 | `DELETE` | `/api/encounters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/participants` | `AddParticipantRequest` | Optional | `200 OK` | `400` (not `PENDING`, duplicate `combatantId`, missing non-character `name`), `404` (encounter or `CHARACTER` missing), `409`, `412` |
 | `DELETE` | `/api/encounters/{id}/participants/{combatantId}` | — | Optional | `200 OK` | `400` (`COMPLETED` encounter), `404` (encounter or participant missing), `409`, `412` (removing the final participant from an `ACTIVE` encounter auto-completes it to `COMPLETED`) |
@@ -325,10 +337,11 @@ When `spellcasting` is configured, it contains `{ "casterLevel": 5, "castingAttr
   "attackerId": "valeros-1",
   "targetId": "goblin-1",
   "weaponId": "longsword-1",
-  "d20Roll": 19
+  "d20Roll": 19,
+  "encounterId": "550e8400-e29b-41d4-a716-446655440000"
 }
 ```
-Validation: `attackerId`, `targetId`, `weaponId` `@NotBlank @Size(max = 255)`; `d20Roll` optional (`1`–`20`; when omitted, the server rolls `1d20` using `RandomGenerator`). Combat persistence saves combatants in canonical ID order and retries transient optimistic/pessimistic lock conflicts (`409 Conflict` if exhausted).
+Validation: `attackerId`, `targetId`, `weaponId` `@NotBlank @Size(max = 255)`; `d20Roll` optional (`1`–`20`; when omitted, the server rolls `1d20` using `RandomGenerator`); `encounterId` optional (non-blank if present, max `255`; when supplied, verifies the encounter is `ACTIVE`, both combatants are `CHARACTER` participants, and `attackerId` is the active turn participant). Combat persistence saves combatants in canonical ID order and retries transient optimistic/pessimistic lock conflicts (`409 Conflict` if exhausted).
 
 #### `AttackResponse`
 ```json
@@ -443,6 +456,7 @@ All REST errors from [`GlobalExceptionHandler.java`](../src/main/java/com/themis
 | --- | --- | --- |
 | `400 Bad Request` | Bean validation (`MethodArgumentNotValidException`, `HandlerMethodValidationException`, `ConstraintViolationException`), malformed JSON, missing/mistyped query params, malformed `If-Match`, `ActionNotAvailableException`, `IllegalArgumentException`, `IllegalStateException` | Populates `fieldErrors` for validation/parameter errors; `ActionNotAvailableException` sets `error = "Action Not Available"` and `details = ["actionType=..."]`. |
 | `401 Unauthorized` | Missing or invalid `X-API-KEY` header | Returned by `ApiKeyAuthFilter`. |
+| `403 Forbidden` | Valid `X-API-KEY` lacks required scope (`READ`, `WRITE`, or `METRICS`) | Returned by `SecurityConfiguration` `accessDeniedHandler`. |
 | `404 Not Found` | `ResourceNotFoundException` or missing aggregate (`Optional.empty()`) | Note: `GET`/`DELETE` and `CharacterController` empty `Optional`s return `404` with empty body; `ResourceNotFoundException` (combat/encounter commands) returns `ErrorResponse`. |
 | `409 Conflict` | `ResourceAlreadyExistsException`, `ResourceConflictException` (e.g., deleting a character in a pending/active encounter), `DataIntegrityViolationException`, exhausted optimistic-lock retries (`OptimisticLockingFailureException`, `ObjectOptimisticLockingFailureException`, `OptimisticLockException`) | — |
 | `412 Precondition Failed` | `PreconditionFailedException` (`If-Match` version does not match current aggregate version) | Message includes expected vs. actual version. |

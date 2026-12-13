@@ -410,16 +410,16 @@ Publish a stable integration contract and add real-time capabilities only after 
 
 - Add OpenAPI documentation with request, response, and error examples. ✅ (`springdoc-openapi-starter-webmvc-ui` + `OpenApiConfiguration` with `X-API-KEY` scheme)
 - Adopt consistent problem responses, preferably RFC 9457-compatible. ✅ (consistent `ErrorResponse` across `GlobalExceptionHandler` and security filters with `400`/`401`/`404`/`409`/`412`/`429`/`500`)
-- Define API versioning and compatibility policy.
+- Define API versioning and compatibility policy. ✅ (`/api/v1/**` canonical routes with `/api/**` aliases; legacy `POST /unequip-*` routes isolated in `LegacyCharacterController` with `Deprecation: true`)
 - Add missing symmetric operations:
   - unequip item; ✅ (`POST /unequip-item` & `DELETE /items/{itemId}`)
   - unequip weapon; ✅ (`POST /unequip-weapon` & `DELETE /weapons/{weaponId}`)
   - remove condition/effect; ✅ (`DELETE /conditions/{conditionId}`)
   - remove encounter participant; ✅ (`DELETE /api/encounters/{id}/participants/{combatantId}`)
   - delete/archive character and encounter where required. ✅ (`DELETE /api/characters/{id}` & `DELETE /api/encounters/{id}`)
-- Add list/search endpoints with pagination.
+- Add list/search endpoints with pagination. ✅ (`GET /api/v1/characters?name=&page=&size=` and `GET /api/v1/encounters?status=&page=&size=`)
 - Standardize ID generation and validation.
-- Add idempotency-key and optimistic-version requirements to mutation documentation.
+- Add idempotency-key and optimistic-version requirements to mutation documentation. ✅ (`Idempotency-Key` deduplication implemented via `IdempotencyFilter` + `RedisIdempotencyBackend` / `InMemoryIdempotencyBackend` and documented in [API Reference](API_REFERENCE.md))
 
 ### Event and real-time work
 
@@ -455,7 +455,7 @@ If events must be delivered to external systems reliably, introduce a transactio
 ### Deliverables
 
 - Published OpenAPI contract. ✅ (`/v3/api-docs` and `/swagger-ui.html` + [API Reference](API_REFERENCE.md))
-- Stable error, versioning, idempotency, and concurrency conventions. ⚠️ (error contracts and `ETag`/`If-Match` concurrency conventions are published in [API Reference](API_REFERENCE.md); API versioning policy and HTTP idempotency keys remain backlog)
+- Stable error, versioning, idempotency, and concurrency conventions. ✅ (`/api/v1` versioning, `Idempotency-Key` deduplication, `ETag`/`If-Match`, and error contracts published in [API Reference](API_REFERENCE.md))
 - Domain-event-driven real-time updates. ❌
 - Production metrics, correlation, and cache policy. ✅ (documented in [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md) and [ADR-005](ADR/ADR-005-snapshot-redis-caching-and-rollback-eviction.md))
 
@@ -463,7 +463,7 @@ If events must be delivered to external systems reliably, introduce a transactio
 
 - Consumers can integrate without reading Java source code. ✅ (OpenAPI + [API Reference](API_REFERENCE.md))
 - Real-time messages are projections of committed state. ❌
-- Redis failure behavior is tested and documented. ✅ (documented in [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md); rate limiter fallback verified in `RateLimitBackendTest` and live Redis verified in `RedisIntegrationTest`)
+- Redis failure behavior is tested and documented. ✅ (documented in [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md); rate limiter & idempotency fallbacks verified in unit tests and live Redis verified in `RedisIntegrationTest`)
 - Operational dashboards expose conflicts, latency, failures, and rule-engine health. ⚠️ (Prometheus metrics exposed at `/actuator/prometheus`; Grafana dashboards/alerts remain operational backlog)
 
 ---
@@ -517,12 +517,12 @@ Every phase should satisfy these gates before it is considered complete:
 
 ## Recommended first implementation backlog
 
-The initial foundational batch was delivered across Phases 9–13 of the implementation walkthrough, completing Roadmap Phase 1 and Phase 2 (core architecture and ArchUnit boundaries), plus major Phase 6 items (OpenAPI, `ETag`/`If-Match`, symmetric deletes, encounter participant removal, Micrometer Prometheus metrics, structured JSON/MDC logging, and resilient snapshot Redis caching).
+Foundational Phase 1/2/6/P0/P1/P2 items are complete (`@Version`, `ETag`/`If-Match`, ArchUnit boundaries, OpenAPI, Prometheus metrics, `CorrelationIdFilter`, `Idempotency-Key` deduplication, `/api/v1` versioning, paginated list/search, encounter-aware combat, and scoped multi-key auth).
 
-Remaining items from those earlier phases:
+Next strategic milestones (Phase 3+):
 
-1. Add HTTP idempotency keys for non-idempotent mutating endpoints (`POST /api/combat/attack`, `damage`, `next-turn`) and define an API versioning policy.
-2. Add list/search endpoints with pagination.
+1. Decompose `Character` into focused internal components (`StatBlock`, `HealthState`, `EquipmentLoadout`, `EffectCollection`, `SpellcastingCollection`).
+2. Introduce committed domain events (`@TransactionalEventListener(phase = AFTER_COMMIT)`) to drive an audit combat log and real-time WebSocket/SSE projections.
 
 ## Related documentation
 

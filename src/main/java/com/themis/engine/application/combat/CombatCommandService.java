@@ -7,6 +7,11 @@ import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.AttackResult;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
+import com.themis.engine.domain.CombatantType;
+import com.themis.engine.domain.Encounter;
+import com.themis.engine.domain.EncounterParticipant;
+import com.themis.engine.domain.EncounterStatus;
+import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.ResourceNotFoundException;
 import com.themis.engine.domain.RuleEngine;
 import com.themis.engine.domain.Weapon;
@@ -58,6 +63,7 @@ public class CombatCommandService {
     private static final Logger log = LoggerFactory.getLogger(CombatCommandService.class);
 
     private final CharacterStore characterStore;
+    private final EncounterStore encounterStore;
     private final RuleEngine ruleEngine;
     private final RandomGenerator random;
     private final MeterRegistry meterRegistry;
@@ -67,17 +73,28 @@ public class CombatCommandService {
         RuleEngine ruleEngine,
         RandomGenerator random
     ) {
-        this(characterStore, ruleEngine, random, new SimpleMeterRegistry());
+        this(characterStore, null, ruleEngine, random, new SimpleMeterRegistry());
     }
 
-    @Autowired
     public CombatCommandService(
         CharacterStore characterStore,
         RuleEngine ruleEngine,
         RandomGenerator random,
         MeterRegistry meterRegistry
     ) {
+        this(characterStore, null, ruleEngine, random, meterRegistry);
+    }
+
+    @Autowired
+    public CombatCommandService(
+        CharacterStore characterStore,
+        EncounterStore encounterStore,
+        RuleEngine ruleEngine,
+        RandomGenerator random,
+        MeterRegistry meterRegistry
+    ) {
         this.characterStore = characterStore;
+        this.encounterStore = encounterStore;
         this.ruleEngine = ruleEngine;
         this.random = random;
         this.meterRegistry = meterRegistry != null ? meterRegistry : new SimpleMeterRegistry();
@@ -90,6 +107,7 @@ public class CombatCommandService {
         String targetId = command.targetId();
         String weaponId = command.weaponId();
         Integer d20Roll = command.d20Roll();
+        String encounterId = command.encounterId();
 
         Timer.Sample sample = Timer.start(meterRegistry);
         String outcome = "error";
@@ -98,6 +116,7 @@ public class CombatCommandService {
         String prevCharacterId = MDC.get("characterId");
         String prevTargetId = MDC.get("targetId");
         String prevWeaponId = MDC.get("weaponId");
+        String prevEncounterId = MDC.get("encounterId");
         if (attackerId != null && !attackerId.isBlank()) {
             MDC.put("characterId", attackerId);
         }
@@ -106,6 +125,9 @@ public class CombatCommandService {
         }
         if (weaponId != null && !weaponId.isBlank()) {
             MDC.put("weaponId", weaponId);
+        }
+        if (encounterId != null && !encounterId.isBlank()) {
+            MDC.put("encounterId", encounterId);
         }
 
         RetryContext context = RetrySynchronizationManager.getContext();
@@ -124,6 +146,9 @@ public class CombatCommandService {
             }
             if (d20Roll != null && (d20Roll < 1 || d20Roll > 20)) {
                 throw new IllegalArgumentException("d20 roll must be between 1 and 20");
+            }
+            if (encounterId != null) {
+                outcome = validateEncounterContext(encounterId, attackerId, targetId);
             }
 
             Character attacker = characterStore.findFreshById(attackerId)
@@ -174,6 +199,9 @@ public class CombatCommandService {
                 attackerId, targetId, weaponId, outcome, result.attackRoll(), result.damageDealt()
             );
             return result;
+        } catch (ActionNotAvailableException ex) {
+            outcome = "action_unavailable";
+            throw ex;
         } catch (OptimisticLockingFailureException | OptimisticLockException | PessimisticLockingFailureException ex) {
             boolean willRetry = context != null && (context.getRetryCount() + 1) < MAX_RETRY_ATTEMPTS;
             if (willRetry) {
@@ -192,7 +220,49 @@ public class CombatCommandService {
             restoreMdc("characterId", prevCharacterId);
             restoreMdc("targetId", prevTargetId);
             restoreMdc("weaponId", prevWeaponId);
+            restoreMdc("encounterId", prevEncounterId);
         }
+    }
+
+    private String validateEncounterContext(String encounterId, String attackerId, String targetId) {
+        if (encounterId.isBlank()) {
+            throw new IllegalArgumentException("Encounter ID cannot be blank when provided");
+        }
+        if (encounterStore == null) {
+            throw new IllegalStateException("EncounterStore is not configured for encounter-aware combat");
+        }
+        Encounter encounter = encounterStore.findFreshById(encounterId)
+            .orElseThrow(() -> new ResourceNotFoundException("Encounter not found: " + encounterId));
+
+        if (encounter.getStatus() != EncounterStatus.ACTIVE) {
+            throw new IllegalStateException(
+                "Cannot resolve attack: encounter " + encounterId + " is " + encounter.getStatus()
+            );
+        }
+        boolean attackerInEncounter = encounter.getParticipants().stream()
+            .anyMatch(p -> p.combatantType() == CombatantType.CHARACTER && p.combatantId().equals(attackerId));
+        if (!attackerInEncounter) {
+            throw new IllegalStateException(
+                "Attacker " + attackerId + " is not a character participant in encounter " + encounterId
+            );
+        }
+        boolean targetInEncounter = encounter.getParticipants().stream()
+            .anyMatch(p -> p.combatantType() == CombatantType.CHARACTER && p.combatantId().equals(targetId));
+        if (!targetInEncounter) {
+            throw new IllegalStateException(
+                "Target " + targetId + " is not a character participant in encounter " + encounterId
+            );
+        }
+
+        EncounterParticipant active = encounter.getActiveParticipant()
+            .orElseThrow(() -> new IllegalStateException("Encounter " + encounterId + " has no active participant"));
+        if (active.combatantType() != CombatantType.CHARACTER || !active.combatantId().equals(attackerId)) {
+            throw new ActionNotAvailableException(
+                ActionType.STANDARD,
+                "Cannot attack out of turn: active participant in encounter " + encounterId + " is " + active.combatantId()
+            );
+        }
+        return "error";
     }
 
     private static void restoreMdc(String key, String previousValue) {

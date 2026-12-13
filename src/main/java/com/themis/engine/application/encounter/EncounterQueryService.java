@@ -1,7 +1,9 @@
 package com.themis.engine.application.encounter;
 
 import com.themis.engine.domain.Encounter;
+import com.themis.engine.domain.EncounterStatus;
 import com.themis.engine.domain.EncounterStore;
+import com.themis.engine.domain.PageResult;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,5 +27,15 @@ public class EncounterQueryService {
             throw new IllegalArgumentException("Encounter ID cannot be null or blank");
         }
         return encounterStore.findById(id);
+    }
+
+    public PageResult<Encounter> listEncounters(EncounterStatus status, int page, int size) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page index cannot be negative");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException("Page size must be between 1 and 100");
+        }
+        return encounterStore.findPage(status, page, size);
     }
 }

@@ -14,6 +14,7 @@ import com.themis.engine.domain.ModifierType;
 import com.themis.engine.domain.SourceType;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.WeaponType;
+import com.themis.engine.infrastructure.security.IdempotencyFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -598,6 +599,7 @@ class CharacterControllerTest {
         );
         mockMvc.perform(post("/api/characters")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(oversizedChar)))
                 .andExpect(status().isBadRequest())
@@ -611,6 +613,7 @@ class CharacterControllerTest {
         );
         mockMvc.perform(post("/api/characters/test-char-2/equip-weapon")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(excessiveDiceWeapon)))
                 .andExpect(status().isBadRequest())
@@ -626,6 +629,7 @@ class CharacterControllerTest {
         );
         mockMvc.perform(post("/api/characters")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -634,6 +638,7 @@ class CharacterControllerTest {
         // Removing a non-existent item succeeds with 200 OK and preserves ETag "0"
         mockMvc.perform(delete("/api/characters/noop-etag-char/items/non-existent")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
                 .header(HttpHeaders.IF_MATCH, "\"0\""))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ETAG, "\"0\""))
@@ -642,8 +647,107 @@ class CharacterControllerTest {
         // Stale If-Match still returns 412 Precondition Failed even for missing sub-resources
         mockMvc.perform(delete("/api/characters/noop-etag-char/items/non-existent")
                 .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
                 .header(HttpHeaders.IF_MATCH, "\"99\""))
                 .andExpect(status().isPreconditionFailed());
+    }
+
+    @Test
+    void testListCharactersV1PaginationNameFilterAndIdempotentDamage() throws Exception {
+        for (String[] pair : new String[][]{{"pg-c1", "Valeros Alpha"}, {"pg-c2", "Valeros Beta"}, {"pg-c3", "Seoni"}}) {
+            CreateCharacterRequest req = new CreateCharacterRequest(
+                pair[0], pair[1], 1, 14, 12, 12, 10, 10, 10, 20, 1, 2, 0, 0
+            );
+            mockMvc.perform(post("/api/v1/characters")
+                    .header("X-API-KEY", "default-dev-key")
+                    .header("X-Forwarded-For", "198.51.100.14")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isCreated());
+        }
+
+        // Case-insensitive name filter + page size 1
+        mockMvc.perform(get("/api/v1/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .param("name", "valeros")
+                .param("page", "0")
+                .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value("pg-c1"))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(1))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.hasNext").value(true));
+
+        mockMvc.perform(get("/api/v1/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .param("name", "valeros")
+                .param("page", "1")
+                .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value("pg-c2"))
+                .andExpect(jsonPath("$.hasNext").value(false));
+
+        // Idempotency-Key deduplicates POST /api/v1/characters/{id}/damage?amount=6 and detects param mismatch
+        mockMvc.perform(post("/api/v1/characters/pg-c1/damage")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "dmg-idem-1")
+                .param("amount", "6"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"1\""))
+                .andExpect(jsonPath("$.currentDamage").value(6));
+
+        mockMvc.perform(post("/api/v1/characters/pg-c1/damage")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "dmg-idem-1")
+                .param("amount", "6"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"1\""))
+                .andExpect(header().string(IdempotencyFilter.HEADER_IDEMPOTENT_REPLAYED, "true"))
+                .andExpect(jsonPath("$.currentDamage").value(6));
+
+        // Different query parameter with same Idempotency-Key returns 409 Conflict
+        mockMvc.perform(post("/api/v1/characters/pg-c1/damage")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .header(IdempotencyFilter.HEADER_IDEMPOTENCY_KEY, "dmg-idem-1")
+                .param("amount", "9"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void testLegacyPostUnequipEmitsDeprecationHeaderAndIsExcludedFromV1() throws Exception {
+        CreateCharacterRequest req = new CreateCharacterRequest(
+            "legacy-dep-char", "Valeros", 1, 14, 12, 12, 10, 10, 10, 10, 1, 2, 0, 0
+        );
+        mockMvc.perform(post("/api/v1/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated());
+
+        // Legacy unversioned route stays operational with Deprecation: true header
+        mockMvc.perform(post("/api/characters/legacy-dep-char/unequip-item")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .param("itemId", "missing-item"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Deprecation", "true"));
+
+        // Deprecated POST unequip routes are NOT exposed under /api/v1/characters
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/characters/{id}/unequip-item']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/characters']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/combat/attack']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/encounters']").exists());
     }
 
 }

@@ -11,11 +11,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import java.util.Optional;
 
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
-    private final String expectedApiKey;
+    private final ApiKeyRegistry apiKeyRegistry;
     private final ObjectMapper objectMapper;
     private final boolean openApiPublic;
 
@@ -28,13 +27,17 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     }
 
     public ApiKeyAuthFilter(String expectedApiKey, ObjectMapper objectMapper, boolean openApiPublic) {
-        if (expectedApiKey == null || expectedApiKey.isBlank()) {
-            throw new IllegalStateException("THEMIS_API_KEY must be configured");
+        this(ApiKeyRegistry.fromConfiguration(expectedApiKey, null), objectMapper, openApiPublic);
+    }
+
+    public ApiKeyAuthFilter(ApiKeyRegistry apiKeyRegistry, ObjectMapper objectMapper, boolean openApiPublic) {
+        if (apiKeyRegistry == null) {
+            throw new IllegalArgumentException("ApiKeyRegistry cannot be null");
         }
         if (objectMapper == null) {
             throw new IllegalArgumentException("ObjectMapper cannot be null");
         }
-        this.expectedApiKey = expectedApiKey;
+        this.apiKeyRegistry = apiKeyRegistry;
         this.objectMapper = objectMapper;
         this.openApiPublic = openApiPublic;
     }
@@ -55,22 +58,17 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        if (!secureEquals(expectedApiKey, requestKey)) {
+        Optional<ApiKeyRegistry.AuthenticatedApiKey> matched = apiKeyRegistry.authenticate(requestKey);
+        if (matched.isEmpty()) {
             writeErrorResponse(response, HttpStatus.UNAUTHORIZED, "Invalid API Key", "The provided 'X-API-KEY' is invalid.");
             return;
         }
 
-        ApiKeyAuthenticationToken auth = new ApiKeyAuthenticationToken(requestKey, true);
+        ApiKeyRegistry.AuthenticatedApiKey authenticatedKey = matched.get();
+        ApiKeyAuthenticationToken auth = new ApiKeyAuthenticationToken(authenticatedKey.keyId(), authenticatedKey.scopes());
         SecurityContextHolder.getContext().setAuthentication(auth);
 
         filterChain.doFilter(request, response);
-    }
-
-    private boolean secureEquals(String expected, String actual) {
-        return MessageDigest.isEqual(
-            expected.getBytes(StandardCharsets.UTF_8),
-            actual.getBytes(StandardCharsets.UTF_8)
-        );
     }
 
     private void writeErrorResponse(HttpServletResponse response, HttpStatus status, String error, String message) throws IOException {

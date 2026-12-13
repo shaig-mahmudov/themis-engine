@@ -15,7 +15,8 @@ Production defaults live in [`src/main/resources/application.yaml`](../src/main/
 | Environment Variable | Property | Validation / Notes |
 | --- | --- | --- |
 | `SPRING_DATASOURCE_PASSWORD` | `spring.datasource.password` | Required for PostgreSQL connection. |
-| `THEMIS_API_KEY` | `themis.api-key` | Required; `ApiKeyAuthFilter` throws `IllegalStateException` on startup if null or blank. |
+| `THEMIS_API_KEY` | `themis.api-key` | Optional when `THEMIS_API_KEYS` is configured; grants full `READ,WRITE,METRICS` scopes (`keyId = "default"`). `ApiKeyRegistry` throws `IllegalStateException` on startup if both `THEMIS_API_KEY` and `THEMIS_API_KEYS` are blank. |
+| `THEMIS_API_KEYS` | `themis.api-keys` | Optional semicolon-separated scoped keys `<keyId>:<secretOrSha256>:<scopes>` supporting `READ`, `WRITE`, `METRICS`, pre-hashed `sha256:<64-hex>` digests, and zero-downtime key rotation. |
 | `THEMIS_CORS_ALLOWED_ORIGINS` | `themis.cors.allowed-origins` | Comma-separated origins; `SecurityConfiguration` refuses to start if empty or containing `*`. |
 
 ### Optional Variables & Defaults
@@ -35,6 +36,10 @@ Production defaults live in [`src/main/resources/application.yaml`](../src/main/
 | `THEMIS_RATE_LIMIT_MAX_CLIENTS` | `themis.rate-limit.max-clients` | `10000` | `256` | Max client entries retained by in-memory fallback limiter |
 | `THEMIS_RATE_LIMIT_CAPACITY` | `themis.rate-limit.capacity` | `100` | `100` | Maximum requests allowed per rate-limit window per client IP |
 | `THEMIS_RATE_LIMIT_REFILL_PERIOD` | `themis.rate-limit.refill-period` | `1m` | `1m` | Duration of the rate-limit window (Spring `Duration` syntax) |
+| `THEMIS_IDEMPOTENCY_STORE` | `themis.idempotency.store` | `redis` | `memory` | Idempotency store backend (`redis` or `memory`) |
+| `THEMIS_IDEMPOTENCY_TTL` | `themis.idempotency.ttl` | `1h` | `1h` | Retention TTL for completed `Idempotency-Key` responses |
+| `THEMIS_IDEMPOTENCY_IN_PROGRESS_TTL` | `themis.idempotency.in-progress-ttl` | `30s` | `30s` | Lock TTL for in-flight `Idempotency-Key` requests |
+| `THEMIS_IDEMPOTENCY_MAX_ENTRIES` | `themis.idempotency.max-entries` | `10000` | `512` | Max entries retained by `InMemoryIdempotencyBackend` |
 | `THEMIS_OPENAPI_ENABLED` | `themis.openapi.enabled`, `springdoc.*` | `true` | `true` | Exposes `/v3/api-docs` and `/swagger-ui.html` (set `false` in hardened prod) |
 | `MANAGEMENT_HEALTH_REDIS_ENABLED` | `management.health.redis.enabled` | `true` (Spring Boot default) | `false` | Controls Redis health indicator |
 | `SPRING_PROFILES_ACTIVE` | `spring.profiles.active` | *(none)* | *(none)* | Set to `prod` for Logstash JSON console logging |
@@ -72,7 +77,9 @@ Fixed JPA/Flyway settings in `application.yaml`:
 
 Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/security/SecurityConfiguration.java):
 - **Session Policy:** `SessionCreationPolicy.STATELESS`, CSRF disabled (API-key authenticated REST API).
-- **Filter Order & Scope:** `CorrelationIdFilter` runs **before** `RateLimitFilter`, which executes **before** `ApiKeyAuthFilter`, which executes **before** `UsernamePasswordAuthenticationFilter`. Both `RateLimitFilter` and `ApiKeyAuthFilter` share [`PublicEndpointMatcher.java`](../src/main/java/com/themis/engine/infrastructure/security/PublicEndpointMatcher.java) so every protected route (`/api/**`, `/actuator/prometheus`, and OpenAPI routes when `THEMIS_OPENAPI_ENABLED=false`) is rate-limited, while `/actuator/health/**` and `/error` remain exempt.
+- **Filter Order & Scope:** `CorrelationIdFilter` → `RateLimitFilter` → `ApiKeyAuthFilter` → `IdempotencyFilter` → `UsernamePasswordAuthenticationFilter` / Spring Authorization. `RateLimitFilter` and `ApiKeyAuthFilter` share [`PublicEndpointMatcher.java`](../src/main/java/com/themis/engine/infrastructure/security/PublicEndpointMatcher.java) so every protected route is rate-limited, while `/actuator/health/**` and `/error` remain exempt.
+- **Scoped Keys & Rotation:** [`ApiKeyRegistry.java`](../src/main/java/com/themis/engine/infrastructure/security/ApiKeyRegistry.java) hashes presented keys with SHA-256 and compares against all configured entries using `MessageDigest.isEqual` (`GET`/`HEAD /api/**` require `READ`, mutating `/api/**` require `WRITE`, `/actuator/prometheus` requires `METRICS`).
+- **HTTP Idempotency (`IdempotencyFilter`):** Mutating `POST /api/**` requests carrying `Idempotency-Key` store `2xx` responses in [`RedisIdempotencyBackend.java`](../src/main/java/com/themis/engine/infrastructure/security/RedisIdempotencyBackend.java) (with [`InMemoryIdempotencyBackend.java`](../src/main/java/com/themis/engine/infrastructure/security/InMemoryIdempotencyBackend.java) fallback on Redis errors), replaying matching retries (`Idempotent-Replayed: true`) and returning `409 Conflict` on payload mismatches or concurrent in-flight duplicates.
 - **Correlation IDs (`CorrelationIdFilter`):** Reads `X-Correlation-Id` (if matching `^[A-Za-z0-9._-]{1,128}$`) or generates a UUID, binds `correlationId` in SLF4J MDC, and echoes `X-Correlation-Id` on every response (including `401` and `429` rejections).
 - **Client IP Resolution (`RateLimitFilter`):**
   - When `themis.rate-limit.trust-forwarded-headers=false` (default in main `application.yaml`), uses `request.getRemoteAddr()`.

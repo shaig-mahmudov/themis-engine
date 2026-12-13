@@ -5,6 +5,7 @@ import com.themis.engine.domain.Encounter;
 import com.themis.engine.domain.EncounterParticipant;
 import com.themis.engine.domain.EncounterStatus;
 import com.themis.engine.domain.EncounterStore;
+import com.themis.engine.domain.PageResult;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.OptimisticLockException;
 import org.slf4j.Logger;
@@ -17,6 +18,10 @@ import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -129,6 +134,23 @@ public class PostgresEncounterRepositoryAdapter implements EncounterStore {
             throw new IllegalArgumentException("Character ID cannot be null or blank");
         }
         return repository.existsNonCompletedEncounterWithCharacter(characterId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<Encounter> findPage(EncounterStatus status, int page, int size) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page index cannot be negative");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException("Page size must be between 1 and 100");
+        }
+        Pageable pageable = PageRequest.of(page, size, Sort.by("id").ascending());
+        Page<EncounterEntity> entityPage = status == null
+            ? repository.findAll(pageable)
+            : repository.findByStatus(status.name(), pageable);
+        List<Encounter> items = entityPage.getContent().stream().map(this::toDomain).toList();
+        return new PageResult<>(items, entityPage.getNumber(), entityPage.getSize(), entityPage.getTotalElements(), entityPage.getTotalPages());
     }
 
     private void evictEncounterCache(String encounterId) {

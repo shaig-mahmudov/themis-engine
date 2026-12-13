@@ -18,13 +18,13 @@ Themis Engine is a backend rules, character, combat, and encounter management se
 - **Combat Attack Resolution:** `MELEE`/`RANGED`/`FINESSE` attack math, natural `20` auto-hit / natural `1` auto-miss, critical threat & confirmation rolls, multiplied critical damage, and automatic `STANDARD` action consumption.
 - **Turn-Based Encounters:** `PENDING -> ACTIVE -> COMPLETED` lifecycle, `CHARACTER` / `LAIR_ACTION` / `ENVIRONMENT` combatants, hybrid manual + `1d20` initiative rolling, deterministic tie-breakers, round/turn advancement, and automatic `startTurn()` triggers.
 - **Persistence, Caching & Concurrency:** PostgreSQL with Flyway migrations (`V1`–`V9`), lazy batched / entity-graph collection loading (`open-in-view: false`), deterministic immutable JSON snapshot caching in Redis (with immediate rollback eviction and versioned keys), `ETag`/`If-Match` preconditions (`412 Precondition Failed`), and automatic optimistic-lock retries (`@Retryable`, `409 Conflict` when exhausted).
-- **Security, API Docs & Observability:** Constant-time `X-API-KEY` authentication, distributed Redis Lua rate limiting (`100` req/min per IP) with in-memory Bucket4j fallback, OpenAPI 3 / Swagger UI, `/actuator/health` & `/actuator/prometheus`, custom Micrometer counters/timers, and Logstash JSON logging with MDC (`prod` profile).
+- **Security, API Docs & Observability:** Constant-time SHA-256 `X-API-KEY` authentication supporting scoped keys (`READ`, `WRITE`, `METRICS`) and zero-downtime key rotation (`THEMIS_API_KEYS`), HTTP `Idempotency-Key` deduplication (Redis / in-memory), distributed Redis Lua rate limiting (`100` req/min per IP) with Bucket4j fallback, OpenAPI 3 / Swagger UI (`/api/v1` + paginated list endpoints), `/actuator/health` & `/actuator/prometheus`, custom Micrometer counters/timers, `X-Correlation-Id` tracing, and Logstash JSON logging (`prod` profile).
 
 ### Currently Out of Scope (Roadmap Backlog)
 - Real-time WebSocket / STOMP / SSE event push (the unused WebSocket starter was removed until domain events are introduced).
 - Content catalogs (classes, feats, spells, prerequisites, monsters) and multiclass spellcasting progressions.
 - Contextual AC (`touch`, `flat-footed`), combat maneuvers (`CMB`/`CMD`), damage reduction / resistances, nonlethal damage, temporary HP, and attacks of opportunity.
-- List/search endpoints with pagination, HTTP idempotency keys, and multi-tenant user/role authentication.
+- User/tenant identity and OAuth2/JWT federation (API-key rotation and `READ`/`WRITE`/`METRICS` scopes are implemented).
 
 ---
 
@@ -228,7 +228,7 @@ For full details on test profiles, Testcontainers scaffolding, and ArchUnit guar
 
 | Document | Description |
 | --- | --- |
-| [API Reference](docs/API_REFERENCE.md) | Complete reference for all 30 REST endpoints, DTO schemas, validation rules, `ETag`/`If-Match`, retry semantics, enums, and error contracts. |
+| [API Reference](docs/API_REFERENCE.md) | Complete reference for all 32 REST endpoints (`/api/v1` + legacy routes), pagination, `Idempotency-Key`, DTO schemas, validation rules, `ETag`/`If-Match`, retry semantics, enums, and error contracts. |
 | [Rules Engine Guide](docs/RULES_ENGINE.md) | Domain mechanics for attributes, modifier stacking, armor Dex caps, HP/death, weapon scoping, timed conditions, action economy, spellcasting, combat, and encounters. |
 | [Configuration & Operations](docs/CONFIGURATION_AND_OPERATIONS.md) | Environment variables, security/CORS, Redis Lua rate limiting, Redis snapshot caching, Docker, logging/MDC, and Micrometer Prometheus metrics. |
 | [Development & Testing](docs/DEVELOPMENT_AND_TESTING.md) | Package layout, all 28 ArchUnit rules, Flyway migration history (`V1`–`V9`), test suites, Testcontainers, and CI pipeline. |

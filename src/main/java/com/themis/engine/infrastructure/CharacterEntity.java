@@ -1,8 +1,7 @@
 package com.themis.engine.infrastructure;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.Fetch;
-import org.hibernate.annotations.FetchMode;
+import org.hibernate.annotations.BatchSize;
 import java.util.Set;
 import java.util.LinkedHashSet;
 
@@ -75,19 +74,19 @@ public class CharacterEntity {
     private String spellcastingRemainingSlots;
 
     @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
-    @Fetch(FetchMode.SUBSELECT)
+    @BatchSize(size = 32)
     private Set<CharacterEquippedItemEntity> equippedItems = new LinkedHashSet<>();
 
     @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
-    @Fetch(FetchMode.SUBSELECT)
+    @BatchSize(size = 32)
     private Set<CharacterActiveConditionEntity> activeConditions = new LinkedHashSet<>();
 
     @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
-    @Fetch(FetchMode.SUBSELECT)
+    @BatchSize(size = 32)
     private Set<CharacterEquippedWeaponEntity> equippedWeapons = new LinkedHashSet<>();
 
     @OneToMany(mappedBy = "character", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
-    @Fetch(FetchMode.SUBSELECT)
+    @BatchSize(size = 32)
     private Set<CharacterEquippedArmorEntity> equippedArmors = new LinkedHashSet<>();
 
     @Column(name = "standard_used", nullable = false)

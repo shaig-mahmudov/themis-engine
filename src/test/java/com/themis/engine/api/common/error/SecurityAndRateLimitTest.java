@@ -1,6 +1,7 @@
 package com.themis.engine.api.common.error;
 
 import com.themis.engine.IntegrationTest;
+import com.themis.engine.infrastructure.security.CorrelationIdFilter;
 import com.themis.engine.infrastructure.security.RateLimitFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -151,5 +152,27 @@ class SecurityAndRateLimitTest {
                 .header("X-Forwarded-For", attackerIp))
                 .andExpect(status().isOk())
                 .andExpect(header().doesNotExist(RateLimitFilter.HEADER_RATE_LIMIT_REMAINING));
+    }
+
+    @Test
+    void testCorrelationIdFilterGeneratesEchoesAndSanitizesHeaderAcrossResponses() throws Exception {
+        // 1. Missing X-Correlation-Id generates a UUID and echoes it even on 401 responses
+        mockMvc.perform(get("/api/characters/some-id"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().exists(CorrelationIdFilter.HEADER_CORRELATION_ID));
+
+        // 2. Valid client-provided X-Correlation-Id is echoed verbatim
+        mockMvc.perform(get("/actuator/health")
+                .header(CorrelationIdFilter.HEADER_CORRELATION_ID, "req-abc_123.45"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(CorrelationIdFilter.HEADER_CORRELATION_ID, "req-abc_123.45"));
+
+        // 3. Unsafe / malformed X-Correlation-Id is replaced with a generated UUID
+        String invalidHeader = "bad id with spaces";
+        mockMvc.perform(get("/actuator/health")
+                .header(CorrelationIdFilter.HEADER_CORRELATION_ID, invalidHeader))
+                .andExpect(status().isOk())
+                .andExpect(header().exists(CorrelationIdFilter.HEADER_CORRELATION_ID))
+                .andExpect(header().string(CorrelationIdFilter.HEADER_CORRELATION_ID, org.hamcrest.Matchers.not(invalidHeader)));
     }
 }

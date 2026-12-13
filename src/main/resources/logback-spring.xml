@@ -14,10 +14,7 @@
                             {
                             "severity": "%level",
                             "service": "themis-engine",
-                            "trace": "%X{traceId:-}",
-                            "span": "%X{spanId:-}",
-                            "parent": "%X{parentId:-}",
-                            "exportable": "%X{spanExportable:-}",
+                            "correlationId": "%X{correlationId:-}",
                             "encounterId": "%X{encounterId:-}",
                             "characterId": "%X{characterId:-}",
                             "pid": "${PID:-}",
@@ -29,10 +26,7 @@
                         </pattern>
                     </pattern>
                     <mdc>
-                        <excludeMdcKeyName>traceId</excludeMdcKeyName>
-                        <excludeMdcKeyName>spanId</excludeMdcKeyName>
-                        <excludeMdcKeyName>parentId</excludeMdcKeyName>
-                        <excludeMdcKeyName>spanExportable</excludeMdcKeyName>
+                        <excludeMdcKeyName>correlationId</excludeMdcKeyName>
                         <excludeMdcKeyName>encounterId</excludeMdcKeyName>
                         <excludeMdcKeyName>characterId</excludeMdcKeyName>
                     </mdc>
@@ -48,7 +42,7 @@
     <springProfile name="!prod">
         <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
             <encoder>
-                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} [encounterId=%X{encounterId:-} characterId=%X{characterId:-}] - %msg%n</pattern>
+                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} [correlationId=%X{correlationId:-} encounterId=%X{encounterId:-} characterId=%X{characterId:-}] - %msg%n</pattern>
             </encoder>
         </appender>
 

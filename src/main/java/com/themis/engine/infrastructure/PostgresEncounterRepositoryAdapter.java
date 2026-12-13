@@ -72,11 +72,13 @@ public class PostgresEncounterRepositoryAdapter implements EncounterStore {
                 if (updated == 0) {
                     throw new ObjectOptimisticLockingFailureException(EncounterEntity.class, savedEntity.getId());
                 }
+                long nextVersion = savedEntity.getVersion() + 1;
+                Encounter domainResult = toDomain(savedEntity);
+                domainResult.restoreVersion(nextVersion);
                 if (entityManager != null) {
-                    entityManager.refresh(savedEntity);
-                } else {
-                    savedEntity.setVersion(savedEntity.getVersion() + 1);
+                    entityManager.detach(savedEntity);
                 }
+                return domainResult;
             }
             return toDomain(savedEntity);
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {

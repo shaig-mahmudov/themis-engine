@@ -1,0 +1,12 @@
+spring:
+  cache:
+    type: redis
+
+themis:
+  rate-limit:
+    store: redis
+
+management:
+  health:
+    redis:
+      enabled: true

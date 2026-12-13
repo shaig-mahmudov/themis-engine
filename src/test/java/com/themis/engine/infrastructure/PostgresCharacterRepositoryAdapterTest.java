@@ -4,6 +4,9 @@ import com.themis.engine.IntegrationTest;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.*;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
@@ -25,6 +28,9 @@ class PostgresCharacterRepositoryAdapterTest {
 
     @Autowired
     private EntityManager entityManager;
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
 
     @Autowired(required = false)
     private CacheManager cacheManager;
@@ -378,6 +384,38 @@ class PostgresCharacterRepositoryAdapterTest {
         assertEquals(50, reloaded.getCurrentDamage());
         assertEquals(-20, reloaded.getCurrentHitPoints());
         assertTrue(reloaded.isDead());
+    }
+
+    @Test
+    void testChildOnlySaveIncrementsVersionWithoutPostFlushRefreshSelects() {
+        Character hero = new Character(
+            "sql-budget-hero", "Valeros", 2,
+            14, 12, 12, 10, 10, 10,
+            16, 2, 3, 1, 0
+        );
+        Character savedV0 = characterStore.save(hero);
+        evictAndClear("sql-budget-hero");
+
+        Character loaded = characterStore.findFreshById("sql-budget-hero").orElseThrow();
+        loaded.equip(new EquippableItem("ring-sql", "Ring", Map.of()));
+
+        Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        try {
+            stats.clear();
+            Character savedV1 = characterStore.save(loaded);
+            assertEquals(1L, savedV1.getVersion());
+            // Verify entityManager.refresh() is not re-fetching the entity or its 4 collections after incrementVersion
+            assertEquals(0L, stats.getEntityFetchCount());
+            assertEquals(0L, stats.getCollectionFetchCount());
+
+            // Subsequent update in the same transaction uses updated version 1 -> 2 cleanly
+            savedV1.equip(new EquippableItem("cloak-sql", "Cloak", Map.of()));
+            Character savedV2 = characterStore.save(savedV1);
+            assertEquals(2L, savedV2.getVersion());
+        } finally {
+            stats.setStatisticsEnabled(false);
+        }
     }
 
     private void evictAndClear(String characterId) {

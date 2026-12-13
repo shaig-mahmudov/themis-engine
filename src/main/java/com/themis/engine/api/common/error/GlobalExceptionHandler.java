@@ -10,6 +10,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -40,6 +41,7 @@ import java.util.UUID;
 @ControllerAdvice
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final String MDC_CORRELATION_ID = "correlationId";
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidationExceptions(MethodArgumentNotValidException ex) {
@@ -279,7 +281,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGenericException(Exception ex) {
-        String correlationId = UUID.randomUUID().toString();
+        String mdcCorrelationId = MDC.get(MDC_CORRELATION_ID);
+        String correlationId = (mdcCorrelationId != null && !mdcCorrelationId.isBlank())
+            ? mdcCorrelationId
+            : UUID.randomUUID().toString();
         log.error("Unhandled exception, correlationId={}", correlationId, ex);
 
         ErrorResponse error = new ErrorResponse(

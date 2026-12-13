@@ -17,7 +17,7 @@ Themis Engine is a backend rules, character, combat, and encounter management se
 - **Action Economy & Spellcasting:** `STANDARD`, `MOVE`, `SWIFT`, `FREE`, and `FULL_ROUND` tracking (including `STANDARD` -> `MOVE` downgrade), plus spellcasting configuration (levels `0`–`9`), slot consumption/recovery, and dynamic Spell Save DCs.
 - **Combat Attack Resolution:** `MELEE`/`RANGED`/`FINESSE` attack math, natural `20` auto-hit / natural `1` auto-miss, critical threat & confirmation rolls, multiplied critical damage, and automatic `STANDARD` action consumption.
 - **Turn-Based Encounters:** `PENDING -> ACTIVE -> COMPLETED` lifecycle, `CHARACTER` / `LAIR_ACTION` / `ENVIRONMENT` combatants, hybrid manual + `1d20` initiative rolling, deterministic tie-breakers, round/turn advancement, and automatic `startTurn()` triggers.
-- **Persistence, Caching & Concurrency:** PostgreSQL with Flyway migrations (`V1`–`V8`), `LAZY + SUBSELECT` collection loading (`open-in-view: false`), deterministic immutable JSON snapshot caching in Redis (with immediate rollback eviction), `ETag`/`If-Match` preconditions (`412 Precondition Failed`), and automatic optimistic-lock retries (`@Retryable`, `409 Conflict` when exhausted).
+- **Persistence, Caching & Concurrency:** PostgreSQL with Flyway migrations (`V1`–`V9`), lazy batched / entity-graph collection loading (`open-in-view: false`), deterministic immutable JSON snapshot caching in Redis (with immediate rollback eviction and versioned keys), `ETag`/`If-Match` preconditions (`412 Precondition Failed`), and automatic optimistic-lock retries (`@Retryable`, `409 Conflict` when exhausted).
 - **Security, API Docs & Observability:** Constant-time `X-API-KEY` authentication, distributed Redis Lua rate limiting (`100` req/min per IP) with in-memory Bucket4j fallback, OpenAPI 3 / Swagger UI, `/actuator/health` & `/actuator/prometheus`, custom Micrometer counters/timers, and Logstash JSON logging with MDC (`prod` profile).
 
 ### Currently Out of Scope (Roadmap Backlog)
@@ -45,9 +45,9 @@ flowchart LR
     Services --> Ports["Outbound Ports (CharacterStore, EncounterStore)"]
     Ports --> Adapters["PostgreSQL Repository Adapters"]
     Adapters --> Cache["Spring Cache / Redis Snapshot Serializers"]
-    Adapters --> JPA["Spring Data JPA / Hibernate (LAZY + SUBSELECT)"]
+    Adapters --> JPA["Spring Data JPA / Hibernate (@BatchSize / @EntityGraph)"]
     JPA --> PostgreSQL[(PostgreSQL 15)]
-    Flyway["Flyway V1–V8"] --> PostgreSQL
+    Flyway["Flyway V1–V9"] --> PostgreSQL
     Filters --> RedisRL[(Redis 7 Lua Rate Limiter / Bucket4j Fallback)]
 ```
 
@@ -67,7 +67,7 @@ flowchart LR
 | --- | --- | --- |
 | **Language** | Java 21 LTS | Records, switch expressions, `RandomGenerator`, `Math.clamp` |
 | **Framework** | Spring Boot `3.5.15` | Web MVC, Validation, Security, Data JPA, Data Redis, Actuator, AOP |
-| **Database & Migrations** | PostgreSQL `15-alpine` · Flyway (`V1`–`V8`) | System of record with `ddl-auto: validate` and `open-in-view: false` |
+| **Database & Migrations** | PostgreSQL `15-alpine` · Flyway (`V1`–`V9`) | System of record with `ddl-auto: validate` and `open-in-view: false` |
 | **Caching & Rate Limiting** | Redis `7-alpine` · Bucket4j `8.19.0` | Transaction-aware JSON snapshot cache + Lua fixed-window rate limiter with local Bucket4j fallback |
 | **Resilience** | Spring Retry (`spring-retry`) | 3-attempt optimistic-lock backoff (`50ms`–`100ms`, `2.0x`) + deterministic combat roll replay |
 | **API Documentation** | `springdoc-openapi-starter-webmvc-ui` `2.8.5` | OpenAPI 3 spec (`/v3/api-docs`) and Swagger UI (`/swagger-ui.html`) |
@@ -190,6 +190,18 @@ Uses [`src/test/resources/application.yaml`](src/test/resources/application.yaml
 .\mvnw.cmd -B test
 ```
 
+### Opt-In Testcontainers Suite (Local Docker PostgreSQL 15 + Redis 7)
+
+Activates [`TestcontainersProfileConfiguration`](src/test/java/com/themis/engine/TestcontainersProfileConfiguration.java) and [`application-testcontainers.yaml`](src/test/resources/application-testcontainers.yaml) when Docker is available:
+
+```bash
+./mvnw -B test -Ptestcontainers
+```
+
+```powershell
+.\mvnw.cmd -B test -Ptestcontainers
+```
+
 ### Live PostgreSQL 15 + Redis 7 Integration Suite
 
 [`RedisIntegrationTest`](src/test/java/com/themis/engine/infrastructure/RedisIntegrationTest.java) is enabled when `SPRING_CACHE_TYPE=redis` and runs in [GitHub Actions CI](.github/workflows/build.yml) against live PostgreSQL 15 and Redis 7 service containers:
@@ -219,7 +231,7 @@ For full details on test profiles, Testcontainers scaffolding, and ArchUnit guar
 | [API Reference](docs/API_REFERENCE.md) | Complete reference for all 30 REST endpoints, DTO schemas, validation rules, `ETag`/`If-Match`, retry semantics, enums, and error contracts. |
 | [Rules Engine Guide](docs/RULES_ENGINE.md) | Domain mechanics for attributes, modifier stacking, armor Dex caps, HP/death, weapon scoping, timed conditions, action economy, spellcasting, combat, and encounters. |
 | [Configuration & Operations](docs/CONFIGURATION_AND_OPERATIONS.md) | Environment variables, security/CORS, Redis Lua rate limiting, Redis snapshot caching, Docker, logging/MDC, and Micrometer Prometheus metrics. |
-| [Development & Testing](docs/DEVELOPMENT_AND_TESTING.md) | Package layout, all 28 ArchUnit rules, Flyway migration history (`V1`–`V8`), test suites, Testcontainers, and CI pipeline. |
+| [Development & Testing](docs/DEVELOPMENT_AND_TESTING.md) | Package layout, all 28 ArchUnit rules, Flyway migration history (`V1`–`V9`), test suites, Testcontainers, and CI pipeline. |
 | [Architecture Decision Records](docs/ADR/DECISIONS.md) | Index of durable architecture decisions (`ADR-001` through `ADR-005`). |
 | [Project Report](docs/PROJECT_REPORT.md) | Technical maturity assessment, snapshot metrics, security posture, and backlog priorities. |
 | [Architecture & Logic Roadmap](docs/ARCHITECTURE_AND_LOGIC_ROADMAP.md) | Phased delivery roadmap tracking completed milestones and remaining work. |

@@ -1,13 +1,20 @@
 package com.themis.engine.infrastructure;
 
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Optional;
+
 @Repository
 public interface EncounterJpaRepository extends JpaRepository<EncounterEntity, String> {
+
+    @Override
+    @EntityGraph(attributePaths = "participants")
+    Optional<EncounterEntity> findById(String id);
 
     @Modifying(flushAutomatically = true, clearAutomatically = false)
     @Query("update EncounterEntity e set e.version = e.version + 1 where e.id = :id and e.version = :version")

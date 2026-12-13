@@ -81,11 +81,13 @@ public class PostgresCharacterRepositoryAdapter implements CharacterStore {
                 if (updated == 0) {
                     throw new ObjectOptimisticLockingFailureException(CharacterEntity.class, savedEntity.getId());
                 }
+                long nextVersion = savedEntity.getVersion() + 1;
+                Character domainResult = toDomain(savedEntity);
+                domainResult.restoreVersion(nextVersion);
                 if (entityManager != null) {
-                    entityManager.refresh(savedEntity);
-                } else {
-                    savedEntity.setVersion(savedEntity.getVersion() + 1);
+                    entityManager.detach(savedEntity);
                 }
+                return domainResult;
             }
             return toDomain(savedEntity);
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {

@@ -7,7 +7,7 @@
 
 Themis Engine is a Java 21 and Spring Boot 3.5.15 backend that models a focused subset of Pathfinder First Edition rules. Its strongest asset is a tested domain model for modifier stacking, character-derived statistics, action economy, spell slots, attacks, armor/Dexterity caps, and initiative-based encounters. The application exposes those rules through a secured REST API documented via OpenAPI 3 / Swagger UI and persists character and encounter aggregates in PostgreSQL, with Redis used as a read-through/write-through Spring cache and distributed rate-limit store.
 
-The project is a functional, production-hardened service. Eight Flyway migrations validate and apply cleanly, `Character` and `Encounter` collections use `LAZY + SUBSELECT` fetching, inverse-collection edits increment aggregate `@Version` columns deterministically, `ETag`/`If-Match` preconditions protect concurrent writes alongside `@Retryable` optimistic-lock retries, and all API request/response modifier contracts use validated `ModifierDto` / `ModifierSourceDto` records.
+The project is a functional, production-hardened service. Nine Flyway migrations validate and apply cleanly, `Character` collections use `LAZY + @BatchSize` fetching and `Encounter` queries use `@EntityGraph` (`open-in-view: false`), inverse-collection edits increment aggregate `@Version` columns deterministically without post-flush refresh `SELECT`s, `ETag`/`If-Match` preconditions protect concurrent writes alongside `@Retryable` optimistic-lock retries, and all API request/response modifier contracts use validated `ModifierDto` / `ModifierSourceDto` records.
 
 The architecture follows **Hexagonal Architecture** with an explicit application layer: domain entities are free of persistence and web concerns, repository ports isolate JPA (`findFreshById` on write paths, `findById` on read paths), application services handle use-case orchestration, metrics, MDC logging, and transaction boundaries, and the API layer contains only controllers, DTOs, and mappers. ArchUnit rules (28 tests) enforce these boundaries on every build.
 
@@ -28,10 +28,10 @@ Repository snapshot metrics:
 
 | Measure | Count |
 | --- | ---: |
-| Main Java source files | 100 |
-| Test Java source files | 36 |
+| Main Java source files | 101 |
+| Test Java source files | 37 |
 | REST endpoint methods | 30 |
-| Flyway migrations | 8 (7 SQL, 1 Java) |
+| Flyway migrations | 9 (8 SQL, 1 Java) |
 | Standalone ADRs | 5 |
 | ArchUnit guardrail tests | 28 |
 
@@ -68,9 +68,9 @@ Not yet implemented despite appearing in the original roadmap:
 | Runtime | Java 21 |
 | Framework | Spring Boot 3.5.15 |
 | HTTP/API | Spring MVC, Bean Validation, Spring Security, OpenAPI 3 / Swagger UI (`springdoc-openapi`) |
-| Persistence | Spring Data JPA, Hibernate, PostgreSQL (`LAZY + SUBSELECT` collections, `open-in-view: false`) |
+| Persistence | Spring Data JPA, Hibernate, PostgreSQL (`LAZY + @BatchSize` on `Character`, `@EntityGraph` on `Encounter`, `open-in-view: false`) |
 | Schema management | Flyway SQL and Java migrations |
-| Cache | Spring Cache with deterministic JSON snapshots in Redis (`TransactionAwareCacheDecorator` + immediate rollback eviction); `simple` cache in local default tests |
+| Cache | Spring Cache with deterministic JSON snapshots in Redis (`themis:cache:v1:` key prefix, `TransactionAwareCacheDecorator` + immediate rollback eviction); `simple` cache in local default tests |
 | Traffic control | Distributed Redis Lua rate limiter with local Bucket4j `InMemoryRateLimitBackend` fallback and right-hop `X-Forwarded-For` support |
 | Observability | Spring Actuator (`/actuator/health` public, `/actuator/prometheus` API-key protected), Micrometer Prometheus registry, retry-safe operation metrics, Logstash JSON logs with MDC |
 | Tests | JUnit 5, Spring Boot Test, MockMvc, H2 PostgreSQL mode, PostgreSQL 15 + Redis 7 CI service containers, Testcontainers scaffolding |
@@ -199,6 +199,7 @@ Flyway history:
 | V6 | Java migration from string modifier sources to structured sources |
 | V7 | Equipped armor |
 | V8 | Optimistic-lock `version` columns on `characters` and `encounters` |
+| V9 | Lookup indexes on `encounter_participants(combatant_id, combatant_type)` and `encounters(status)` |
 
 Repository adapters use `@Cacheable` on reads (`findById`) and `@CachePut` / `@CacheEvict` on saves/deletes, while write-path commands load authoritative state via `findFreshById` and unwrap `TransactionAwareCacheDecorator` on optimistic-lock failures so evictions execute immediately even on rollback. Cache values use deterministic immutable snapshot records (`CharacterCacheSerializer`, `EncounterCacheSerializer`) with no permissive polymorphic typing. PostgreSQL remains the system of record.
 

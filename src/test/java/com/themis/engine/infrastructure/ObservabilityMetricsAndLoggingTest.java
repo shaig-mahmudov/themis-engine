@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.themis.engine.IntegrationTest;
 import com.themis.engine.api.combat.request.ResolveAttackRequest;
+import com.themis.engine.api.common.error.GlobalExceptionHandler;
 import com.themis.engine.application.character.CharacterCommandService;
 import com.themis.engine.application.combat.CombatCommandService;
 import com.themis.engine.application.combat.command.ResolveAttackCommand;
@@ -215,6 +216,7 @@ class ObservabilityMetricsAndLoggingTest {
             ConsoleAppender<ILoggingEvent> consoleAppender = (ConsoleAppender<ILoggingEvent>) rootLogger.getAppender("CONSOLE");
             assertThat(consoleAppender).isNotNull();
 
+            MDC.put("correlationId", "corr-json-99");
             MDC.put("encounterId", "enc-json-1");
             MDC.put("characterId", "char-json-2");
             try {
@@ -227,6 +229,7 @@ class ObservabilityMetricsAndLoggingTest {
                     null
                 );
                 event.setMDCPropertyMap(Map.of(
+                    "correlationId", MDC.get("correlationId"),
                     "encounterId", MDC.get("encounterId"),
                     "characterId", MDC.get("characterId")
                 ));
@@ -237,15 +240,32 @@ class ObservabilityMetricsAndLoggingTest {
 
                 assertThat(node.get("severity").asText()).isEqualTo("INFO");
                 assertThat(node.get("service").asText()).isEqualTo("themis-engine");
+                assertThat(node.get("correlationId").asText()).isEqualTo("corr-json-99");
                 assertThat(node.get("encounterId").asText()).isEqualTo("enc-json-1");
                 assertThat(node.get("characterId").asText()).isEqualTo("char-json-2");
                 assertThat(node.get("message").asText()).isEqualTo("Combat attack resolved");
+                assertThat(node.get("exportable")).isNull();
             } finally {
+                MDC.remove("correlationId");
                 MDC.remove("encounterId");
                 MDC.remove("characterId");
             }
         } finally {
             loggerContext.stop();
+        }
+    }
+
+    @Test
+    void globalExceptionHandlerReusesActiveMdcCorrelationIdOn500() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        MDC.put("correlationId", "corr-test-123");
+        try {
+            var response = handler.handleGenericException(new RuntimeException("boom"));
+            assertThat(response.getStatusCode().value()).isEqualTo(500);
+            assertThat(response.getBody()).isNotNull();
+            assertThat(response.getBody().details()).containsExactly("correlationId=corr-test-123");
+        } finally {
+            MDC.remove("correlationId");
         }
     }
 }

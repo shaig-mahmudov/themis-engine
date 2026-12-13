@@ -85,8 +85,8 @@ public class SecurityConfiguration {
                 CorsConfiguration config = new CorsConfiguration();
                 config.setAllowedOrigins(corsOrigins);
                 config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-                config.setAllowedHeaders(List.of("Content-Type", "X-API-KEY", "If-Match"));
-                config.setExposedHeaders(List.of("ETag", RateLimitFilter.HEADER_RATE_LIMIT_REMAINING));
+                config.setAllowedHeaders(List.of("Content-Type", "X-API-KEY", "If-Match", CorrelationIdFilter.HEADER_CORRELATION_ID));
+                config.setExposedHeaders(List.of("ETag", RateLimitFilter.HEADER_RATE_LIMIT_REMAINING, CorrelationIdFilter.HEADER_CORRELATION_ID));
                 config.setAllowCredentials(false);
                 config.setMaxAge(3600L);
                 return config;
@@ -112,7 +112,8 @@ public class SecurityConfiguration {
                     rateLimitRefillPeriod
                 ),
                 ApiKeyAuthFilter.class
-            );
+            )
+            .addFilterBefore(new CorrelationIdFilter(), RateLimitFilter.class);
 
         return http.build();
     }

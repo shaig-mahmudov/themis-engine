@@ -16,12 +16,12 @@ Earlier iterations serialized `Character` domain objects into Redis using `JdkSe
 ## Decision
 
 1. **Immutable Snapshot Serializers:** Serialize `Character` and `Encounter` cache entries in Redis using explicit, flat snapshot records (`CharacterCacheSnapshot` inside `CharacterCacheSerializer`, `EncounterCacheSnapshot` inside `EncounterCacheSerializer`) with no Jackson/Redis annotations on domain types and no permissive polymorphic type validator.
-2. **Transaction-Aware Cache Manager:** Configure `RedisCacheManager` (`RedisConfiguration`) with `.transactionAware()`, `60`-minute TTL, and `disableCachingNullValues()` for the `characters` and `encounters` caches.
+2. **Transaction-Aware Cache Manager:** Configure `RedisCacheManager` (`RedisConfiguration`) with `.transactionAware()`, `60`-minute TTL, versioned key prefix `themis:cache:v1:<cacheName>:`, and `disableCachingNullValues()` for the `characters` and `encounters` caches.
 3. **Read vs. Authoritative Write Paths:** Expose separate port methods on `CharacterStore` and `EncounterStore`:
    - `findById(id)` is `@Cacheable` and used by `*QueryService` read endpoints.
    - `findFreshById(id)` bypasses the cache and loads authoritative database state inside the transaction for `*CommandService` write paths.
 4. **Immediate Rollback Eviction:** On `OptimisticLockingFailureException` or `OptimisticLockException` in `save(...)`, repository adapters unwrap `TransactionAwareCacheDecorator` to call `getTargetCache().evict(id)` immediately so cache invalidation executes even when the Spring transaction rolls back.
-5. **Lazy Subselect Collection Fetching:** Configure `FetchType.LAZY` with `@Fetch(FetchMode.SUBSELECT)` on aggregate child collections alongside `spring.jpa.open-in-view: false`.
+5. **Lazy Batched & Entity-Graph Collection Fetching:** Configure `FetchType.LAZY` with `@BatchSize(size = 32)` on `CharacterEntity` child collections (and `@EntityGraph(attributePaths = "participants")` on `EncounterJpaRepository.findById`) alongside `spring.jpa.open-in-view: false`.
 
 ## Consequences
 

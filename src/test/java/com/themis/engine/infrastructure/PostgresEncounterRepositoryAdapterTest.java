@@ -3,6 +3,9 @@ package com.themis.engine.infrastructure;
 import com.themis.engine.IntegrationTest;
 import com.themis.engine.domain.*;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
@@ -23,6 +26,9 @@ class PostgresEncounterRepositoryAdapterTest {
 
     @Autowired
     private EntityManager entityManager;
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
 
     @Autowired(required = false)
     private CacheManager cacheManager;
@@ -123,6 +129,45 @@ class PostgresEncounterRepositoryAdapterTest {
         assertTrue(encounterStore.deleteById("enc-test-123"));
         assertFalse(encounterStore.deleteById("enc-test-123"));
         assertTrue(encounterStore.findById("enc-test-123").isEmpty());
+    }
+
+    @Test
+    void testSingleEncounterFetchAndParticipantUpdateAvoidExtraSelectQueries() {
+        Encounter encounter = new Encounter("enc-sql-count", "SQL Budget Fight");
+        encounter.addParticipant(new EncounterParticipant("hero-a", CombatantType.CHARACTER, "Valeros", 12, 14, 2));
+        encounter.addParticipant(new EncounterParticipant("lair-a", CombatantType.LAIR_ACTION, "Trap", 18, 18, 0));
+        Encounter saved = encounterStore.save(encounter);
+        evictAndClear("enc-sql-count");
+
+        Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        try {
+            stats.clear();
+            Encounter loaded = encounterStore.findFreshById("enc-sql-count").orElseThrow();
+            assertEquals(2, loaded.getParticipants().size());
+            // @EntityGraph fetches Encounter + participants in 1 SQL statement
+            assertEquals(1L, stats.getPrepareStatementCount());
+
+            stats.clear();
+            // Participant-only change triggers incrementVersion without entityManager.refresh()
+            Encounter updated = new Encounter(
+                loaded.getId(),
+                loaded.getName(),
+                loaded.getStatus(),
+                loaded.getCurrentRound(),
+                loaded.getActiveParticipantIndex(),
+                List.of(loaded.getParticipants().get(1))
+            );
+            updated.restoreVersion(saved.getVersion());
+            Encounter afterSave = encounterStore.save(updated);
+            assertEquals(1L, afterSave.getVersion());
+            assertEquals(1, afterSave.getParticipants().size());
+            // Should not trigger extra SELECT refresh after incrementVersion
+            assertEquals(0L, stats.getEntityFetchCount());
+            assertTrue(stats.getPrepareStatementCount() <= 4L);
+        } finally {
+            stats.setStatisticsEnabled(false);
+        }
     }
 
     private void evictAndClear(String encounterId) {

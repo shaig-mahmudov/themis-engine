@@ -239,7 +239,9 @@ class RedisCacheSerializationTest {
         Cache encountersCache = cacheManager.getCache("encounters");
         assertInstanceOf(TransactionAwareCacheDecorator.class, charactersCache);
         assertInstanceOf(TransactionAwareCacheDecorator.class, encountersCache);
-        assertInstanceOf(RedisCache.class, ((TransactionAwareCacheDecorator) charactersCache).getTargetCache());
-        assertInstanceOf(RedisCache.class, ((TransactionAwareCacheDecorator) encountersCache).getTargetCache());
+        RedisCache rawCharCache = assertInstanceOf(RedisCache.class, ((TransactionAwareCacheDecorator) charactersCache).getTargetCache());
+        RedisCache rawEncCache = assertInstanceOf(RedisCache.class, ((TransactionAwareCacheDecorator) encountersCache).getTargetCache());
+        assertEquals("themis:cache:v1:characters:", rawCharCache.getCacheConfiguration().getKeyPrefixFor("characters"));
+        assertEquals("themis:cache:v1:encounters:", rawEncCache.getCacheConfiguration().getKeyPrefixFor("encounters"));
     }
 }

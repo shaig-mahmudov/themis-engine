@@ -29,13 +29,14 @@ All `/api/**` endpoints and `/actuator/prometheus` require the `X-API-KEY` HTTP 
 | `/v3/api-docs`, `/v3/api-docs/**`, `/swagger-ui.html`, `/swagger-ui/**` | Public when `THEMIS_OPENAPI_ENABLED=true`; requires `X-API-KEY` when `false` |
 | `/api/**`, `/actuator/prometheus`, all other routes | Requires valid `X-API-KEY` header (`401 Unauthorized` if missing or invalid) |
 
-### CORS Policy
-Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/security/SecurityConfiguration.java):
+### CORS Policy & Request Correlation
+Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/security/SecurityConfiguration.java) and [`CorrelationIdFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/CorrelationIdFilter.java):
 - **Allowed Origins:** Explicit non-empty allowlist from `THEMIS_CORS_ALLOWED_ORIGINS` (startup fails if blank or `*`).
 - **Allowed Methods:** `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
-- **Allowed Headers:** `Content-Type`, `X-API-KEY`, `If-Match`.
-- **Exposed Headers:** `ETag`, `X-RateLimit-Remaining`.
+- **Allowed Headers:** `Content-Type`, `X-API-KEY`, `If-Match`, `X-Correlation-Id`.
+- **Exposed Headers:** `ETag`, `X-RateLimit-Remaining`, `X-Correlation-Id`.
 - **Credentials:** Disabled (`allowCredentials = false`), `maxAge = 3600` seconds.
+- **Request Correlation (`X-Correlation-Id`):** Every request receives a correlation ID (echoing valid client-supplied `X-Correlation-Id` values matching `^[A-Za-z0-9._-]{1,128}$` or generating a UUID otherwise), returned in the `X-Correlation-Id` response header, stored in SLF4J MDC (`correlationId`), and reused in `500 Internal Server Error` `details`.
 
 ### Rate Limiting
 [`RateLimitFilter.java`](../src/main/java/com/themis/engine/infrastructure/security/RateLimitFilter.java) applies a per-client-IP limit (default **100 requests per minute**, configurable via `THEMIS_RATE_LIMIT_CAPACITY` and `THEMIS_RATE_LIMIT_REFILL_PERIOD`) across all protected routes (`/api/**`, `/actuator/prometheus`, and OpenAPI routes when `THEMIS_OPENAPI_ENABLED=false`), sharing the same public exemptions as `ApiKeyAuthFilter`:
@@ -446,4 +447,4 @@ All REST errors from [`GlobalExceptionHandler.java`](../src/main/java/com/themis
 | `409 Conflict` | `ResourceAlreadyExistsException`, `ResourceConflictException` (e.g., deleting a character in a pending/active encounter), `DataIntegrityViolationException`, exhausted optimistic-lock retries (`OptimisticLockingFailureException`, `ObjectOptimisticLockingFailureException`, `OptimisticLockException`) | — |
 | `412 Precondition Failed` | `PreconditionFailedException` (`If-Match` version does not match current aggregate version) | Message includes expected vs. actual version. |
 | `429 Too Many Requests` | Client IP exceeds configured rate limit (default `100` requests/minute) on protected routes | Includes `Retry-After` and `X-RateLimit-Remaining: 0` headers. |
-| `500 Internal Server Error` | Unhandled server exception | Logs full stack trace with a generated UUID; returns sanitized message and `details: ["correlationId=<uuid>"]`. |
+| `500 Internal Server Error` | Unhandled server exception | Logs full stack trace with the active `correlationId` (`X-Correlation-Id`); returns sanitized message and `details: ["correlationId=<id>"]`. |

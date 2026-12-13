@@ -51,13 +51,13 @@ Fixed JPA/Flyway settings in `application.yaml`:
 
 ### Container Image ([`Dockerfile`](../Dockerfile))
 - **Build stage:** `maven:3.9.6-eclipse-temurin-21` runs `mvn dependency:go-offline -B` and `mvn package -DskipTests`, producing `target/themis-engine.jar` (`<finalName>${project.artifactId}</finalName>` in [`pom.xml`](../pom.xml)).
-- **Runtime stage:** `eclipse-temurin:21-jre-alpine` creates non-root user `appuser` (`appgroup`), copies `app.jar`, exposes port `8080`, and defines:
+- **Runtime stage:** `eclipse-temurin:21-jre-alpine` creates non-root user `appuser` (`appgroup`), copies `app.jar`, exposes port `8080`, runs with container-aware heap bounds (`-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError`), and defines:
   ```dockerfile
   HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD wget --spider -q http://localhost:8080/actuator/health || exit 1
   ```
 
 ### Local Compose Stack
-- [`docker-compose.yml`](../docker-compose.yml) defines `postgres-db` (`postgres:15-alpine`), `redis-cache` (`redis:7-alpine`), and `themis-engine` (waits on `service_healthy` for both dependencies).
+- [`docker-compose.yml`](../docker-compose.yml) defines `postgres-db` (`postgres:15-alpine`, bound to `127.0.0.1:5432`), `redis-cache` (`redis:7-alpine`, bound to `127.0.0.1:6379`), and `themis-engine` (waits on `service_healthy` for both dependencies).
 - [`docker-compose.override.yml`](../docker-compose.override.yml) is merged automatically by `docker compose` and requires `POSTGRES_PASSWORD` and `THEMIS_API_KEY` from `.env` (template in [`.env.example`](../.env.example)), preventing accidental deployments with default credentials.
 - **Commands:**
   ```bash
@@ -72,7 +72,8 @@ Fixed JPA/Flyway settings in `application.yaml`:
 
 Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/security/SecurityConfiguration.java):
 - **Session Policy:** `SessionCreationPolicy.STATELESS`, CSRF disabled (API-key authenticated REST API).
-- **Filter Order & Scope:** `RateLimitFilter` executes **before** `ApiKeyAuthFilter`, which executes **before** `UsernamePasswordAuthenticationFilter`. Both filters share [`PublicEndpointMatcher.java`](../src/main/java/com/themis/engine/infrastructure/security/PublicEndpointMatcher.java) so every protected route (`/api/**`, `/actuator/prometheus`, and OpenAPI routes when `THEMIS_OPENAPI_ENABLED=false`) is rate-limited, while `/actuator/health/**` and `/error` remain exempt.
+- **Filter Order & Scope:** `CorrelationIdFilter` runs **before** `RateLimitFilter`, which executes **before** `ApiKeyAuthFilter`, which executes **before** `UsernamePasswordAuthenticationFilter`. Both `RateLimitFilter` and `ApiKeyAuthFilter` share [`PublicEndpointMatcher.java`](../src/main/java/com/themis/engine/infrastructure/security/PublicEndpointMatcher.java) so every protected route (`/api/**`, `/actuator/prometheus`, and OpenAPI routes when `THEMIS_OPENAPI_ENABLED=false`) is rate-limited, while `/actuator/health/**` and `/error` remain exempt.
+- **Correlation IDs (`CorrelationIdFilter`):** Reads `X-Correlation-Id` (if matching `^[A-Za-z0-9._-]{1,128}$`) or generates a UUID, binds `correlationId` in SLF4J MDC, and echoes `X-Correlation-Id` on every response (including `401` and `429` rejections).
 - **Client IP Resolution (`RateLimitFilter`):**
   - When `themis.rate-limit.trust-forwarded-headers=false` (default in main `application.yaml`), uses `request.getRemoteAddr()`.
   - When `true`, splits `X-Forwarded-For` and selects `hops.get(Math.max(0, hops.size() - trustedProxyHops))` from the right so client-prepended `X-Forwarded-For` headers cannot spoof the rate-limit key.
@@ -85,12 +86,12 @@ Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/
 ## 4. Persistence & Redis Cache Behavior
 
 ### PostgreSQL & Hibernate Loading
-- Both [`CharacterEntity.java`](../src/main/java/com/themis/engine/infrastructure/CharacterEntity.java) and [`EncounterEntity.java`](../src/main/java/com/themis/engine/infrastructure/EncounterEntity.java) map child collections with `FetchType.LAZY` and `@Fetch(FetchMode.SUBSELECT)` inside service transactions (`open-in-view: false`), preventing N+1 loops and `MultipleBagFetchException` Cartesian products.
-- Because child collection mutations (`@OneToMany` inverse side) do not dirty parent table columns, [`PostgresCharacterRepositoryAdapter.java`](../src/main/java/com/themis/engine/infrastructure/PostgresCharacterRepositoryAdapter.java) and [`PostgresEncounterRepositoryAdapter.java`](../src/main/java/com/themis/engine/infrastructure/PostgresEncounterRepositoryAdapter.java) call `saveAndFlush` and explicitly run `incrementVersion(...)` + `entityManager.refresh(...)` if the version did not advance.
+- [`CharacterEntity.java`](../src/main/java/com/themis/engine/infrastructure/CharacterEntity.java) maps its four child collections with `FetchType.LAZY` and `@BatchSize(size = 32)` inside service transactions (`open-in-view: false`) to prevent Cartesian products, while [`EncounterJpaRepository.java`](../src/main/java/com/themis/engine/infrastructure/EncounterJpaRepository.java) loads `EncounterEntity` + ordered `participants` in a single query via `@EntityGraph(attributePaths = "participants")`.
+- Because child collection mutations (`@OneToMany` inverse side) do not dirty parent table columns, [`PostgresCharacterRepositoryAdapter.java`](../src/main/java/com/themis/engine/infrastructure/PostgresCharacterRepositoryAdapter.java) and [`PostgresEncounterRepositoryAdapter.java`](../src/main/java/com/themis/engine/infrastructure/PostgresEncounterRepositoryAdapter.java) call `saveAndFlush`, explicitly run `incrementVersion(...)` if the version did not advance, map the initialized in-memory entity to domain (`restoreVersion(nextVersion)`), and call `entityManager.detach(savedEntity)`—avoiding redundant post-flush `refresh` `SELECT` queries.
 
 ### Redis Snapshot Cache
 - [`RedisConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/RedisConfiguration.java) activates only when `spring.cache.type=redis`.
-- Uses `RedisCacheManager.builder(...).transactionAware()`, a `60`-minute TTL, `disableCachingNullValues()`, and two dedicated caches: `characters` and `encounters`.
+- Uses `RedisCacheManager.builder(...).transactionAware()`, a `60`-minute TTL, `disableCachingNullValues()`, versioned key prefix `themis:cache:v1:<cacheName>:`, and two dedicated caches: `characters` and `encounters`.
 - Serializes via immutable snapshot records in [`CharacterCacheSerializer.java`](../src/main/java/com/themis/engine/infrastructure/CharacterCacheSerializer.java) and [`EncounterCacheSerializer.java`](../src/main/java/com/themis/engine/infrastructure/EncounterCacheSerializer.java) (avoiding JDK serialization and permissive Jackson polymorphic typing).
 - **Read vs. Write Paths:** Query services read via `findById` (`@Cacheable`); command services load authoritative state via `findFreshById` (no `@Cacheable`). Successful writes update the cache via `@CachePut` and deletes evict via `@CacheEvict`.
 - **Rollback Eviction & Degradation:** On `OptimisticLockingFailureException` or `OptimisticLockException`, repository adapters unwrap `TransactionAwareCacheDecorator` to call `targetCache.evictIfPresent(...)` immediately (catching and logging any cache outage so the lock exception is never masked). For Spring Cache annotations (`@Cacheable`, `@CachePut`, `@CacheEvict`), [`CacheResilienceConfiguration.java`](../src/main/java/com/themis/engine/infrastructure/CacheResilienceConfiguration.java) registers [`ResilientCacheErrorHandler.java`](../src/main/java/com/themis/engine/infrastructure/ResilientCacheErrorHandler.java), which logs warnings, increments `themis.cache.error.count`, and suppresses cache exceptions so reads and writes fall back transparently to PostgreSQL. PostgreSQL remains the system of record; in environments without Redis, set `SPRING_CACHE_TYPE=simple` and `THEMIS_RATE_LIMIT_STORE=memory`.
@@ -100,9 +101,9 @@ Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/
 ## 5. Observability: Logging, Actuator & Prometheus Metrics
 
 ### Structured Logging ([`logback-spring.xml`](../src/main/resources/logback-spring.xml))
-- **`prod` profile:** Uses `LoggingEventCompositeJsonEncoder` (UTC timestamps) emitting JSON fields: `severity`, `service` (`themis-engine`), `trace`, `span`, `parent`, `exportable`, `encounterId`, `characterId`, `pid`, `thread`, `class`, `message`, `stack_trace` (`%exception{10}`), plus remaining MDC keys (e.g., `targetId`, `weaponId`).
-- **Non-`prod` profiles:** Human-readable pattern including `[encounterId=... characterId=...]`.
-- **MDC Scopes:** Command services automatically populate and restore `characterId`, `targetId`, `weaponId`, and `encounterId` around each operation.
+- **`prod` profile:** Uses `LoggingEventCompositeJsonEncoder` (UTC timestamps) emitting JSON fields: `severity`, `service` (`themis-engine`), `correlationId`, `encounterId`, `characterId`, `pid`, `thread`, `class`, `message`, `stack_trace` (`%exception{10}`), plus remaining MDC keys (e.g., `targetId`, `weaponId`).
+- **Non-`prod` profiles:** Human-readable pattern including `[correlationId=... encounterId=... characterId=...]`.
+- **MDC Scopes:** `CorrelationIdFilter` populates `correlationId` for every HTTP request, and command services automatically populate and restore `characterId`, `targetId`, `weaponId`, and `encounterId` around each operation.
 
 ### Actuator Endpoints
 - `management.endpoints.web.exposure.include: health,prometheus`

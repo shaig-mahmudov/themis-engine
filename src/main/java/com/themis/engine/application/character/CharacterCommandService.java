@@ -14,6 +14,12 @@ import com.themis.engine.domain.ResourceConflictException;
 import com.themis.engine.domain.SpellcastingFeature;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.Weapon;
+import com.themis.engine.domain.event.CharacterDamagedEvent;
+import com.themis.engine.domain.event.CharacterHealedEvent;
+import com.themis.engine.domain.event.CharacterRestedEvent;
+import com.themis.engine.domain.event.ConditionAppliedEvent;
+import com.themis.engine.domain.event.ConditionExpiredEvent;
+import com.themis.engine.domain.event.DomainEventPublisher;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -64,24 +70,35 @@ public class CharacterCommandService {
     private final CharacterStore characterStore;
     private final EncounterStore encounterStore;
     private final MeterRegistry meterRegistry;
+    private final DomainEventPublisher domainEventPublisher;
 
     public CharacterCommandService(CharacterStore characterStore) {
-        this(characterStore, null, new SimpleMeterRegistry());
+        this(characterStore, null, new SimpleMeterRegistry(), DomainEventPublisher.NO_OP);
     }
 
     public CharacterCommandService(CharacterStore characterStore, MeterRegistry meterRegistry) {
-        this(characterStore, null, meterRegistry);
+        this(characterStore, null, meterRegistry, DomainEventPublisher.NO_OP);
+    }
+
+    public CharacterCommandService(
+        CharacterStore characterStore,
+        EncounterStore encounterStore,
+        MeterRegistry meterRegistry
+    ) {
+        this(characterStore, encounterStore, meterRegistry, DomainEventPublisher.NO_OP);
     }
 
     @Autowired
     public CharacterCommandService(
         CharacterStore characterStore,
         EncounterStore encounterStore,
-        MeterRegistry meterRegistry
+        MeterRegistry meterRegistry,
+        DomainEventPublisher domainEventPublisher
     ) {
         this.characterStore = characterStore;
         this.encounterStore = encounterStore;
         this.meterRegistry = meterRegistry != null ? meterRegistry : new SimpleMeterRegistry();
+        this.domainEventPublisher = domainEventPublisher != null ? domainEventPublisher : DomainEventPublisher.NO_OP;
     }
 
     public Character createCharacter(Character character) {
@@ -210,7 +227,17 @@ public class CharacterCommandService {
         if (condition == null) {
             throw new IllegalArgumentException("Condition cannot be null");
         }
-        return mutateCharacter("apply_condition", id, expectedVersion, c -> c.applyCondition(condition));
+        return mutateCharacter("apply_condition", id, expectedVersion, c -> c.applyCondition(condition))
+            .map(saved -> {
+                domainEventPublisher.publish(new ConditionAppliedEvent(
+                    saved.getId(),
+                    condition.id(),
+                    condition.name(),
+                    condition.durationRounds(),
+                    condition.stackingGroup()
+                ));
+                return saved;
+            });
     }
 
     public Optional<Character> restCharacter(String id) {
@@ -218,7 +245,14 @@ public class CharacterCommandService {
     }
 
     public Optional<Character> restCharacter(String id, Long expectedVersion) {
-        return mutateCharacter("rest", id, expectedVersion, Character::rest);
+        return mutateCharacter("rest", id, expectedVersion, Character::rest)
+            .map(saved -> {
+                domainEventPublisher.publish(new CharacterRestedEvent(
+                    saved.getId(),
+                    saved.getCurrentHitPoints()
+                ));
+                return saved;
+            });
     }
 
     public Optional<Character> damageCharacter(String id, int amount) {
@@ -229,7 +263,17 @@ public class CharacterCommandService {
         if (amount < 0) {
             throw new IllegalArgumentException("Damage amount cannot be negative");
         }
-        return mutateCharacter("damage", id, expectedVersion, c -> c.damage(amount));
+        return mutateCharacter("damage", id, expectedVersion, c -> c.damage(amount))
+            .map(saved -> {
+                domainEventPublisher.publish(new CharacterDamagedEvent(
+                    saved.getId(),
+                    amount,
+                    saved.getCurrentHitPoints(),
+                    saved.isConscious(),
+                    saved.isDead()
+                ));
+                return saved;
+            });
     }
 
     public Optional<Character> healCharacter(String id, int amount) {
@@ -240,7 +284,15 @@ public class CharacterCommandService {
         if (amount < 0) {
             throw new IllegalArgumentException("Healing amount cannot be negative");
         }
-        return mutateCharacter("heal", id, expectedVersion, c -> c.heal(amount));
+        return mutateCharacter("heal", id, expectedVersion, c -> c.heal(amount))
+            .map(saved -> {
+                domainEventPublisher.publish(new CharacterHealedEvent(
+                    saved.getId(),
+                    amount,
+                    saved.getCurrentHitPoints()
+                ));
+                return saved;
+            });
     }
 
     public Optional<Character> startTurn(String id) {
@@ -248,7 +300,22 @@ public class CharacterCommandService {
     }
 
     public Optional<Character> startTurn(String id, Long expectedVersion) {
-        return mutateCharacter("start_turn", id, expectedVersion, Character::startTurn);
+        return executeObserved("start_turn", id, () -> characterStore.findFreshById(id).map(c -> {
+            verifyExpectedVersion(c.getVersion(), expectedVersion);
+            List<Condition> expired = c.startTurnAndCollectExpired();
+            Character saved = characterStore.save(c);
+            log.info("Updated character: operation=start_turn, characterId={}, version={}", saved.getId(), saved.getVersion());
+            for (Condition cond : expired) {
+                domainEventPublisher.publish(new ConditionExpiredEvent(
+                    saved.getId(),
+                    null,
+                    cond.id(),
+                    cond.name(),
+                    cond.stackingGroup()
+                ));
+            }
+            return saved;
+        }));
     }
 
     public Optional<Character> consumeAction(String id, ActionType actionType) {

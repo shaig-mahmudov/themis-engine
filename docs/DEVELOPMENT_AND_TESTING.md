@@ -22,21 +22,25 @@ src/main/java/
 │   │   ├── character/
 │   │   ├── combat/
 │   │   ├── common/
-│   │   └── encounter/
+│   │   ├── encounter/
+│   │   └── event/
 │   ├── application/                          # @Transactional @Retryable *CommandService, read-only *QueryService, command records
 │   │   ├── character/
 │   │   ├── combat/
-│   │   └── encounter/
-│   ├── domain/                               # Pure Java 21 aggregates, RuleEngine, ModifierStack, value objects, exceptions, *Store ports
+│   │   ├── encounter/
+│   │   └── event/
+│   ├── domain/                               # Pure Java 21 aggregates/components, RuleEngine, ModifierStack, value objects, *Store ports
+│   │   └── event/
 │   └── infrastructure/                       # JPA entities/repositories, Postgres adapters, Redis serializers/config, security, OpenAPI, DomainConfiguration
 │       ├── config/
+│       ├── event/
 │       └── security/
 └── db/migration/
     └── V6__MigrateModifierSources.java       # Java-based Flyway data migration
 src/main/resources/
 ├── application.yaml                          # Production configuration (no secret fallbacks)
 ├── logback-spring.xml                        # Structured JSON (prod) and console (!prod) logging
-└── db/migration/                             # Forward-only SQL migrations (V1–V5, V7–V9)
+└── db/migration/                             # Forward-only SQL migrations (V1–V5, V7–V10)
 ```
 
 ---
@@ -70,6 +74,7 @@ Hibernate runs with `spring.jpa.hibernate.ddl-auto: validate` in both main and t
 | [`V7__add_armor.sql`](../src/main/resources/db/migration/V7__add_armor.sql) | SQL | Adds `character_equipped_armors` table with `max_dexterity_bonus` |
 | [`V8__add_optimistic_lock_versions.sql`](../src/main/resources/db/migration/V8__add_optimistic_lock_versions.sql) | SQL | Adds `version BIGINT NOT NULL DEFAULT 0` to `characters` and `encounters` |
 | [`V9__add_encounter_lookup_indexes.sql`](../src/main/resources/db/migration/V9__add_encounter_lookup_indexes.sql) | SQL | Adds lookup indexes on `encounter_participants(combatant_id, combatant_type)` and `encounters(status)` |
+| [`V10__create_domain_audit_events.sql`](../src/main/resources/db/migration/V10__create_domain_audit_events.sql) | SQL | Adds append-only `domain_audit_events` table and `(encounter_id, occurred_at)`, `(character_id, occurred_at)`, `(target_character_id, occurred_at)` indexes |
 
 **Adding migrations:** Always add forward-only `V<N>__description.sql` scripts under `src/main/resources/db/migration/` (or Java `BaseJavaMigration` classes in `db.migration`). Keep SQL compatible with both PostgreSQL 15 and H2 `MODE=PostgreSQL` used by default local tests.
 
@@ -81,7 +86,7 @@ Hibernate runs with `spring.jpa.hibernate.ddl-auto: validate` in both main and t
 - **Shared Spring Context ([`IntegrationTest.java`](../src/test/java/com/themis/engine/IntegrationTest.java)):** Integration test classes use `@IntegrationTest` (`@SpringBootTest` + `@AutoConfigureMockMvc`) so tests share one cached Spring `ApplicationContext`.
 - **Database Reset ([`FlywayDatabaseResetExtension.java`](../src/test/java/com/themis/engine/FlywayDatabaseResetExtension.java)):** Non-transactional integration tests annotated with `@IntegrationTest.ResetDatabase` run `Flyway.clean()` + `Flyway.migrate()` before each test method.
 - **Java 21 Agent Configuration ([`pom.xml`](../pom.xml)):** `maven-dependency-plugin` resolves `byte-buddy-agent` during `initialize` and passes `-javaagent:${net.bytebuddy:byte-buddy-agent:jar}` to `maven-surefire-plugin` for Mockito on Java 21.
-- **Test Inventory:** `40` test Java files (`34` JUnit test classes) totaling `244` tests across unit, MockMvc, application service, Flyway/JPA, optimistic locking/retry, security/rate-limit, scoped API-key auth, HTTP idempotency backend/filter, observability, cache serialization/eviction, live Redis integration, and ArchUnit rules.
+- **Test Inventory:** `42` test Java files (`36` JUnit test classes) totaling `250` tests across unit, MockMvc, domain decomposition/explainability, application service, Flyway/JPA, optimistic locking/retry, security/rate-limit, scoped API-key auth, HTTP idempotency backend/filter, `AFTER_COMMIT` domain events & SSE streaming, observability, cache serialization/eviction, live Redis integration, and ArchUnit rules.
 
 ### Running the Default Local Suite (H2 PostgreSQL Mode)
 
@@ -96,7 +101,7 @@ Uses [`src/test/resources/application.yaml`](../src/test/resources/application.y
 ```
 
 In this default mode:
-- `240` tests execute and pass (`28` ArchUnit rules + unit + MockMvc + JPA/Flyway + retry + observability + rate-limit + scoped auth + idempotency tests).
+- `246` tests execute and pass (`28` ArchUnit rules + unit + MockMvc + JPA/Flyway + retry + observability + rate-limit + scoped auth + idempotency + committed events/SSE tests).
 - `4` tests are environment-guarded and skipped locally:
   - `3` tests in [`RedisIntegrationTest.java`](../src/test/java/com/themis/engine/infrastructure/RedisIntegrationTest.java) (guarded by `@EnabledIfEnvironmentVariable(named = "SPRING_CACHE_TYPE", matches = "redis")`).
   - `1` test in [`ThemisEngineApplicationTests.java`](../src/test/java/com/themis/engine/ThemisEngineApplicationTests.java) (`@Disabled("Requires Docker environment for Testcontainers")`).

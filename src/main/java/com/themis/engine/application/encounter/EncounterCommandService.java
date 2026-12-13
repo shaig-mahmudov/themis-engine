@@ -6,6 +6,7 @@ import com.themis.engine.application.encounter.command.StartEncounterCommand;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.CharacterStore;
 import com.themis.engine.domain.CombatantType;
+import com.themis.engine.domain.Condition;
 import com.themis.engine.domain.Encounter;
 import com.themis.engine.domain.EncounterParticipant;
 import com.themis.engine.domain.EncounterStatus;
@@ -13,6 +14,11 @@ import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.PreconditionFailedException;
 import com.themis.engine.domain.ResourceNotFoundException;
 import com.themis.engine.domain.StatType;
+import com.themis.engine.domain.event.ConditionExpiredEvent;
+import com.themis.engine.domain.event.DomainEventPublisher;
+import com.themis.engine.domain.event.EncounterCompletedEvent;
+import com.themis.engine.domain.event.EncounterStartedEvent;
+import com.themis.engine.domain.event.TurnAdvancedEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -30,6 +36,7 @@ import org.springframework.retry.support.RetrySynchronizationManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -68,13 +75,23 @@ public class EncounterCommandService {
     private final CharacterStore characterStore;
     private final RandomGenerator random;
     private final MeterRegistry meterRegistry;
+    private final DomainEventPublisher domainEventPublisher;
 
     public EncounterCommandService(
         EncounterStore encounterStore,
         CharacterStore characterStore,
         RandomGenerator random
     ) {
-        this(encounterStore, characterStore, random, new SimpleMeterRegistry());
+        this(encounterStore, characterStore, random, new SimpleMeterRegistry(), DomainEventPublisher.NO_OP);
+    }
+
+    public EncounterCommandService(
+        EncounterStore encounterStore,
+        CharacterStore characterStore,
+        RandomGenerator random,
+        MeterRegistry meterRegistry
+    ) {
+        this(encounterStore, characterStore, random, meterRegistry, DomainEventPublisher.NO_OP);
     }
 
     @Autowired
@@ -82,12 +99,14 @@ public class EncounterCommandService {
         EncounterStore encounterStore,
         CharacterStore characterStore,
         RandomGenerator random,
-        MeterRegistry meterRegistry
+        MeterRegistry meterRegistry,
+        DomainEventPublisher domainEventPublisher
     ) {
         this.encounterStore = encounterStore;
         this.characterStore = characterStore;
         this.random = random;
         this.meterRegistry = meterRegistry != null ? meterRegistry : new SimpleMeterRegistry();
+        this.domainEventPublisher = domainEventPublisher != null ? domainEventPublisher : DomainEventPublisher.NO_OP;
     }
 
     public Encounter createEncounter(String name) {
@@ -184,8 +203,25 @@ public class EncounterCommandService {
             Encounter saved = encounterStore.save(encounter);
             if (wasActive && saved.getStatus() == EncounterStatus.COMPLETED) {
                 meterRegistry.counter(METRIC_ENCOUNTER_COMPLETED).increment();
+                domainEventPublisher.publish(new EncounterCompletedEvent(
+                    encounterId,
+                    saved.getName(),
+                    saved.getCurrentRound(),
+                    "ALL_PARTICIPANTS_REMOVED"
+                ));
                 log.info("Completed encounter after removing final participant: encounterId={}, totalRounds={}", encounterId, saved.getCurrentRound());
             } else {
+                if (activeChanged && saved.getStatus() == EncounterStatus.ACTIVE) {
+                    saved.getActiveParticipant().ifPresent(active -> domainEventPublisher.publish(
+                        new TurnAdvancedEvent(
+                            encounterId,
+                            saved.getCurrentRound(),
+                            active.combatantId(),
+                            active.combatantType(),
+                            active.name()
+                        )
+                    ));
+                }
                 log.info("Removed encounter participant: encounterId={}, combatantId={}, activeChanged={}", encounterId, combatantId, activeChanged);
             }
             return saved;
@@ -223,6 +259,12 @@ public class EncounterCommandService {
             triggerStartTurnIfCharacter(encounter);
             Encounter saved = encounterStore.save(encounter);
             meterRegistry.counter(METRIC_ENCOUNTER_STARTED).increment();
+            domainEventPublisher.publish(new EncounterStartedEvent(
+                encounterId,
+                saved.getName(),
+                saved.getParticipants().size(),
+                saved.getActiveParticipant().map(EncounterParticipant::combatantId).orElse(null)
+            ));
             log.info("Started encounter: encounterId={}, participantCount={}", encounterId, saved.getParticipants().size());
             return saved;
         });
@@ -242,6 +284,15 @@ public class EncounterCommandService {
             triggerStartTurnIfCharacter(encounter);
             Encounter saved = encounterStore.save(encounter);
             meterRegistry.counter(METRIC_ENCOUNTER_TURN_ADVANCED).increment();
+            saved.getActiveParticipant().ifPresent(active -> domainEventPublisher.publish(
+                new TurnAdvancedEvent(
+                    encounterId,
+                    saved.getCurrentRound(),
+                    active.combatantId(),
+                    active.combatantType(),
+                    active.name()
+                )
+            ));
             log.info(
                 "Advanced encounter turn: encounterId={}, round={}, activeParticipant={}",
                 encounterId,
@@ -265,6 +316,12 @@ public class EncounterCommandService {
             encounter.end();
             Encounter saved = encounterStore.save(encounter);
             meterRegistry.counter(METRIC_ENCOUNTER_COMPLETED).increment();
+            domainEventPublisher.publish(new EncounterCompletedEvent(
+                encounterId,
+                saved.getName(),
+                saved.getCurrentRound(),
+                "EXPLICIT_END"
+            ));
             log.info("Completed encounter: encounterId={}, totalRounds={}", encounterId, saved.getCurrentRound());
             return saved;
         });
@@ -361,8 +418,17 @@ public class EncounterCommandService {
             try {
                 Character character = characterStore.findFreshById(characterId)
                     .orElseThrow(() -> new ResourceNotFoundException("Active character participant not found in CharacterStore: " + characterId));
-                character.startTurn();
-                characterStore.save(character);
+                List<Condition> expired = character.startTurnAndCollectExpired();
+                Character saved = characterStore.save(character);
+                for (Condition cond : expired) {
+                    domainEventPublisher.publish(new ConditionExpiredEvent(
+                        saved.getId(),
+                        encounter.getId(),
+                        cond.id(),
+                        cond.name(),
+                        cond.stackingGroup()
+                    ));
+                }
             } finally {
                 restoreMdc("characterId", prevCharacterId);
             }

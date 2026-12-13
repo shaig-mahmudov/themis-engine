@@ -6,6 +6,7 @@ import com.themis.engine.api.character.request.EquipArmorRequest;
 import com.themis.engine.api.character.request.EquipItemRequest;
 import com.themis.engine.api.character.request.EquipWeaponRequest;
 import com.themis.engine.api.character.response.CharacterResponse;
+import com.themis.engine.api.character.response.StatBreakdownResponse;
 import com.themis.engine.api.common.dto.ModifierDto;
 import com.themis.engine.api.common.dto.ModifierSourceDto;
 import com.themis.engine.domain.Armor;
@@ -15,6 +16,7 @@ import com.themis.engine.domain.DiceRoll;
 import com.themis.engine.domain.EquippableItem;
 import com.themis.engine.domain.Modifier;
 import com.themis.engine.domain.ModifierSource;
+import com.themis.engine.domain.StatBreakdown;
 import com.themis.engine.domain.StatType;
 import com.themis.engine.domain.Weapon;
 
@@ -236,6 +238,52 @@ public class CharacterApiMapper {
             turnStateDto,
             c.isConscious(),
             c.isDead()
+        );
+    }
+
+    public StatBreakdownResponse toStatBreakdownResponse(StatBreakdown breakdown) {
+        Objects.requireNonNull(breakdown, "StatBreakdown cannot be null");
+        List<StatBreakdownResponse.StatComponentDto> components = breakdown.components().stream()
+            .map(comp -> new StatBreakdownResponse.StatComponentDto(comp.label(), comp.value()))
+            .toList();
+        List<ModifierDto> applied = breakdown.appliedModifiers().stream()
+            .map(this::toDtoModifier)
+            .toList();
+        List<StatBreakdownResponse.SuppressedModifierDto> suppressed = breakdown.suppressedModifiers().stream()
+            .map(sup -> new StatBreakdownResponse.SuppressedModifierDto(
+                toDtoModifier(sup.modifier()),
+                sup.reason(),
+                sup.explanation()
+            ))
+            .toList();
+        return new StatBreakdownResponse(
+            breakdown.statType(),
+            breakdown.weaponId(),
+            breakdown.baseValue(),
+            components,
+            applied,
+            suppressed,
+            breakdown.armorMaxDexBonus(),
+            breakdown.armorDexCapApplied(),
+            breakdown.finalValue(),
+            breakdown.notes()
+        );
+    }
+
+    public Map<StatType, StatBreakdownResponse> toStatBreakdownResponseMap(Map<StatType, StatBreakdown> breakdowns) {
+        Objects.requireNonNull(breakdowns, "StatBreakdown map cannot be null");
+        Map<StatType, StatBreakdownResponse> mapped = new java.util.EnumMap<>(StatType.class);
+        for (Map.Entry<StatType, StatBreakdown> entry : breakdowns.entrySet()) {
+            mapped.put(entry.getKey(), toStatBreakdownResponse(entry.getValue()));
+        }
+        return mapped;
+    }
+
+    private ModifierDto toDtoModifier(Modifier mod) {
+        return new ModifierDto(
+            mod.value(),
+            mod.type(),
+            new ModifierSourceDto(mod.source().id(), mod.source().name(), mod.source().type())
         );
     }
 }

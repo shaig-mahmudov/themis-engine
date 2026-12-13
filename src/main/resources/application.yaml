@@ -38,6 +38,9 @@ themis:
     ttl: ${THEMIS_IDEMPOTENCY_TTL:1h}
     in-progress-ttl: ${THEMIS_IDEMPOTENCY_IN_PROGRESS_TTL:30s}
     max-entries: ${THEMIS_IDEMPOTENCY_MAX_ENTRIES:10000}
+  events:
+    sse-timeout-ms: ${THEMIS_EVENTS_SSE_TIMEOUT_MS:300000}
+    max-subscribers: ${THEMIS_EVENTS_MAX_SUBSCRIBERS:256}
   openapi:
     enabled: ${THEMIS_OPENAPI_ENABLED:true}
 

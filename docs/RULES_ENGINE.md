@@ -1,8 +1,8 @@
 # Pathfinder 1e Rules Engine Guide
 
-**Last Updated:** 2026-12-11
+**Last Updated:** 2026-12-13
 
-This document describes the Pathfinder First Edition domain mechanics implemented in [`com.themis.engine.domain`](../src/main/java/com/themis/engine/domain). All domain classes are pure Java 21 with zero Spring or JPA dependencies.
+This document describes the Pathfinder First Edition domain mechanics implemented in [`com.themis.engine.domain`](../src/main/java/com/themis/engine/domain). All domain classes are pure Java 21 with zero Spring or JPA dependencies. Inside `Character`, state and rules are coordinated across six focused internal components (`StatBlock`, `HealthState`, `EquipmentLoadout`, `EffectCollection`, `TurnState`, and `SpellcastingCollection`).
 
 ---
 
@@ -26,6 +26,9 @@ Implemented in [`ModifierStack.java`](../src/main/java/com/themis/engine/domain/
 4. **Resolve Across Sources:**
    - **Stackable types (`DODGE`, `UNTYPED`):** Sum all resolved bonuses and penalties across distinct sources.
    - **Non-stackable types (all other 14 types):** Take only the single highest positive bonus and the single worst negative penalty across sources, then add them together so bonuses and penalties net out.
+5. **Explainable Evaluation (`ModifierStack.evaluate()` & `StatBreakdown`):**
+   - `ModifierStack.evaluate()` produces [`ModifierStackEvaluation`](../src/main/java/com/themis/engine/domain/ModifierStackEvaluation.java) (`total`, `appliedModifiers`, `suppressedModifiers`), recording whether suppressed entries were dropped due to `ZERO_VALUE`, `SAME_SOURCE_DOES_NOT_STACK`, or `NON_STACKING_TYPE_SUPERSEDED`. `getTotal()` delegates to `evaluate().total()` so numeric totals and audit explanations never diverge.
+   - `Character.explainStat(...)` / `Character.explainAllStats()` compute [`StatBreakdown`](../src/main/java/com/themis/engine/domain/StatBreakdown.java) including base components, armor max-Dexterity cap adjustments, 1 HP/level floors, and optional weapon-scoped `ATTACK_ROLL`/`DAMAGE_ROLL` breakdowns.
 
 ---
 
@@ -100,11 +103,12 @@ Each turn provides `1` Standard action, `1` Move action, `1` Swift action, and u
 
 Attempting an unavailable action throws [`ActionNotAvailableException`](../src/main/java/com/themis/engine/domain/ActionNotAvailableException.java). Calling `consumeAction` or `consumeSpellSlot` while unconscious or dead throws `IllegalStateException`.
 
-### Spellcasting ([`SpellcastingFeature.java`](../src/main/java/com/themis/engine/domain/SpellcastingFeature.java))
-- Tracks `casterLevel` (`>= 1`), `castingAttribute` (must satisfy `StatType.isAbilityScore()`), and `maxSlots`/`remainingSlots` for spell levels `0` through `9`.
+### Spellcasting ([`SpellcastingFeature.java`](../src/main/java/com/themis/engine/domain/SpellcastingFeature.java), [`SpellcastingCollection.java`](../src/main/java/com/themis/engine/domain/SpellcastingCollection.java))
+- `SpellcastingCollection` supports multiple keyed progressions (e.g., `"wizard"` + `"cleric"`) while preserving backward-compatible access to the primary `"default"` progression.
+- Each `SpellcastingFeature` tracks `casterLevel` (`>= 1`), `castingAttribute` (must satisfy `StatType.isAbilityScore()`), and `maxSlots`/`remainingSlots` for spell levels `0` through `9`.
 - **Spell Save DC:**
   $$\text{Save DC}(\text{level}) = 10 + \text{level} + \text{getAttributeModifier}(\text{castingAttribute})$$
-- `consumeSpellSlot(level)` decrements `remainingSlots[level]` (or throws `IllegalStateException` if `0` remaining); `rest()` restores `remainingSlots` to `maxSlots`.
+- `consumeSpellSlot(...)` decrements `remainingSlots[level]` (or throws `IllegalStateException` if `0` remaining); `rest()` restores `remainingSlots` to `maxSlots` across all configured progressions.
 
 ---
 

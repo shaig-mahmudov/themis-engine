@@ -19,9 +19,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies that Flyway upgrades from V5 to V9 migrate legacy string modifier sources
+ * Verifies that Flyway upgrades from V5 to V10 migrate legacy string modifier sources
  * in V6 without corrupting already-structured sources or existing encounter/character rows,
- * and creates V9 lookup indexes.
+ * and creates V9 lookup indexes plus V10 domain audit event tables and indexes.
  */
 class FlywayMigrationDataTest {
 
@@ -118,14 +118,14 @@ class FlywayMigrationDataTest {
                     """);
             }
 
-            // 3. Upgrade through V6, V7, V8, V9
+            // 3. Upgrade through V6, V7, V8, V9, V10
             Flyway fullFlyway = Flyway.configure()
                 .dataSource(JDBC_URL, USER, PASSWORD)
                 .locations("classpath:db/migration")
                 .load();
             fullFlyway.migrate();
 
-            assertThat(fullFlyway.info().current().getVersion().getVersion()).isEqualTo("9");
+            assertThat(fullFlyway.info().current().getVersion().getVersion()).isEqualTo("10");
 
             // 4. Verify V6 JSON migration, V7 armor table, and V8 default versions
             try (Connection conn = DriverManager.getConnection(JDBC_URL, USER, PASSWORD)) {
@@ -187,11 +187,17 @@ class FlywayMigrationDataTest {
                         )
                         """);
 
-                    // V9 encounter lookup indexes exist
+                    // V9 encounter lookup indexes & V10 domain audit event indexes exist
                     try (ResultSet rs = stmt.executeQuery("""
                         SELECT LOWER(INDEX_NAME) AS idx_name
                         FROM INFORMATION_SCHEMA.INDEXES
-                        WHERE LOWER(INDEX_NAME) IN ('idx_encounter_participants_combatant', 'idx_encounters_status')
+                        WHERE LOWER(INDEX_NAME) IN (
+                            'idx_encounter_participants_combatant',
+                            'idx_encounters_status',
+                            'idx_domain_audit_events_encounter',
+                            'idx_domain_audit_events_character',
+                            'idx_domain_audit_events_target_character'
+                        )
                         """)) {
                         java.util.Set<String> foundIndexes = new java.util.HashSet<>();
                         while (rs.next()) {
@@ -199,7 +205,10 @@ class FlywayMigrationDataTest {
                         }
                         assertThat(foundIndexes).containsExactlyInAnyOrder(
                             "idx_encounter_participants_combatant",
-                            "idx_encounters_status"
+                            "idx_encounters_status",
+                            "idx_domain_audit_events_encounter",
+                            "idx_domain_audit_events_character",
+                            "idx_domain_audit_events_target_character"
                         );
                     }
                 }

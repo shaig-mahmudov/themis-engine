@@ -15,6 +15,8 @@ import com.themis.engine.domain.EncounterStore;
 import com.themis.engine.domain.ResourceNotFoundException;
 import com.themis.engine.domain.RuleEngine;
 import com.themis.engine.domain.Weapon;
+import com.themis.engine.domain.event.AttackResolvedEvent;
+import com.themis.engine.domain.event.DomainEventPublisher;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -67,13 +69,14 @@ public class CombatCommandService {
     private final RuleEngine ruleEngine;
     private final RandomGenerator random;
     private final MeterRegistry meterRegistry;
+    private final DomainEventPublisher domainEventPublisher;
 
     public CombatCommandService(
         CharacterStore characterStore,
         RuleEngine ruleEngine,
         RandomGenerator random
     ) {
-        this(characterStore, null, ruleEngine, random, new SimpleMeterRegistry());
+        this(characterStore, null, ruleEngine, random, new SimpleMeterRegistry(), DomainEventPublisher.NO_OP);
     }
 
     public CombatCommandService(
@@ -82,7 +85,17 @@ public class CombatCommandService {
         RandomGenerator random,
         MeterRegistry meterRegistry
     ) {
-        this(characterStore, null, ruleEngine, random, meterRegistry);
+        this(characterStore, null, ruleEngine, random, meterRegistry, DomainEventPublisher.NO_OP);
+    }
+
+    public CombatCommandService(
+        CharacterStore characterStore,
+        EncounterStore encounterStore,
+        RuleEngine ruleEngine,
+        RandomGenerator random,
+        MeterRegistry meterRegistry
+    ) {
+        this(characterStore, encounterStore, ruleEngine, random, meterRegistry, DomainEventPublisher.NO_OP);
     }
 
     @Autowired
@@ -91,13 +104,15 @@ public class CombatCommandService {
         EncounterStore encounterStore,
         RuleEngine ruleEngine,
         RandomGenerator random,
-        MeterRegistry meterRegistry
+        MeterRegistry meterRegistry,
+        DomainEventPublisher domainEventPublisher
     ) {
         this.characterStore = characterStore;
         this.encounterStore = encounterStore;
         this.ruleEngine = ruleEngine;
         this.random = random;
         this.meterRegistry = meterRegistry != null ? meterRegistry : new SimpleMeterRegistry();
+        this.domainEventPublisher = domainEventPublisher != null ? domainEventPublisher : DomainEventPublisher.NO_OP;
     }
 
     public AttackResult resolveAttack(ResolveAttackCommand command) {
@@ -194,6 +209,18 @@ public class CombatCommandService {
             }
 
             outcome = result.isCritical() ? "critical" : (result.isHit() ? "hit" : "miss");
+            domainEventPublisher.publish(new AttackResolvedEvent(
+                attackerId,
+                targetId,
+                weaponId,
+                encounterId,
+                result.isHit(),
+                result.isCritical(),
+                result.attackRoll(),
+                result.confirmationRoll(),
+                result.damageDealt(),
+                result.description()
+            ));
             log.info(
                 "Resolved combat attack: attacker={}, target={}, weapon={}, outcome={}, attackRoll={}, damageDealt={}",
                 attackerId, targetId, weaponId, outcome, result.attackRoll(), result.damageDealt()

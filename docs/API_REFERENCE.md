@@ -1,9 +1,9 @@
 # Themis Engine API Reference
 
 **Application Version:** `0.0.1-SNAPSHOT`  
-**Last Updated:** 2026-12-11
+**Last Updated:** 2026-12-13
 
-This document describes the complete HTTP contract exposed by Themis Engine across its **32 REST endpoints** (`19` Character v1/unversioned + `3` legacy deprecated unequip routes, `1` Combat, `9` Encounter) plus operational and OpenAPI routes. Canonical routes are versioned under `/api/v1/**`, with `/api/**` aliases preserved for backwards compatibility.
+This document describes the complete HTTP contract exposed by Themis Engine across its **38 REST endpoints** (`22` Character v1/unversioned + `3` legacy deprecated unequip routes, `1` Combat, `11` Encounter, `1` Event SSE stream) plus operational and OpenAPI routes. Canonical routes are versioned under `/api/v1/**`, with `/api/**` aliases preserved for backwards compatibility.
 
 ---
 
@@ -89,7 +89,7 @@ All three application command services (`CharacterCommandService`, `CombatComman
 
 ## 4. Endpoint Inventory
 
-### 4.1 Characters (`/api/v1/characters` and `/api/characters`) — 22 Endpoints (19 Current + 3 Legacy)
+### 4.1 Characters (`/api/v1/characters` and `/api/characters`) — 25 Endpoints (22 Current + 3 Legacy)
 
 Current character endpoints live in [`CharacterController.java`](../src/main/java/com/themis/engine/api/character/CharacterController.java) (mapped under both `/api/v1/characters` and `/api/characters`). The 3 deprecated `POST /unequip-*` routes live in [`LegacyCharacterController.java`](../src/main/java/com/themis/engine/api/character/LegacyCharacterController.java) (exposed only on `/api/characters`, never `/api/v1/characters`, and emitting `Deprecation: true`). Responses return [`CharacterResponse`](../src/main/java/com/themis/engine/api/character/response/CharacterResponse.java) (plus `ETag`) unless noted otherwise.
 
@@ -98,6 +98,9 @@ Current character endpoints live in [`CharacterController.java`](../src/main/jav
 | `POST` | `/api/v1/characters` | Body: `CreateCharacterRequest` | No | `201 Created` | `400`, `409` (duplicate ID) |
 | `GET` | `/api/v1/characters` | Query: `name` (optional, max 255), `page` (default `0`), `size` (`1`–`100`, default `20`) | No | `200 OK` (`PagedResponse<CharacterResponse>`) | `400` |
 | `GET` | `/api/v1/characters/{id}` | — | No | `200 OK` | `400`, `404` |
+| `GET` | `/api/v1/characters/{id}/stats/explain` | — | No | `200 OK` (`Map<StatType, StatBreakdownResponse>`) | `400`, `404` |
+| `GET` | `/api/v1/characters/{id}/stats/{statType}/explain` | Query: `weaponId` (optional, max 255; supported for `ATTACK_ROLL` / `DAMAGE_ROLL`) | No | `200 OK` (`StatBreakdownResponse`) | `400`, `404` |
+| `GET` | `/api/v1/characters/{id}/events` | Query: `page` (default `0`), `size` (`1`–`100`, default `20`) | No | `200 OK` (`PagedResponse<AuditEventResponse>`) | `400`, `404` |
 | `DELETE` | `/api/characters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409` (active/pending encounter or lock conflict), `412` |
 | `POST` | `/api/characters/{id}/equip-item` | Body: `EquipItemRequest` | Optional | `200 OK` | `400`, `404`, `409`, `412` |
 | `POST` | `/api/characters/{id}/unequip-item` *(deprecated)* | Query: `itemId` (not blank) | Optional | `200 OK` | `400`, `404`, `409`, `412` |
@@ -126,7 +129,7 @@ Implemented in [`CombatController.java`](../src/main/java/com/themis/engine/api/
 | --- | --- | --- | --- | --- | --- |
 | `POST` | `/api/v1/combat/attack` | `ResolveAttackRequest` (optional `encounterId`) | No (supports `Idempotency-Key`) | `200 OK` (`AttackResponse`) | `400` (validation, weapon not equipped, unconscious/dead, standard action unavailable, out-of-turn or non-active/non-member `encounterId`), `404` (attacker, target, or encounter missing), `409` |
 
-### 4.3 Encounters (`/api/v1/encounters` and `/api/encounters`) — 9 Endpoints
+### 4.3 Encounters (`/api/v1/encounters` and `/api/encounters`) — 11 Endpoints
 
 Implemented in [`EncounterController.java`](../src/main/java/com/themis/engine/api/encounter/EncounterController.java). Encounter IDs are server-generated UUIDs. Responses return [`EncounterResponse`](../src/main/java/com/themis/engine/api/encounter/response/EncounterResponse.java) (plus `ETag`) unless noted otherwise.
 
@@ -135,12 +138,22 @@ Implemented in [`EncounterController.java`](../src/main/java/com/themis/engine/a
 | `POST` | `/api/v1/encounters` | Body: `CreateEncounterRequest` | No | `201 Created` | `400` |
 | `GET` | `/api/v1/encounters` | Query: `status` (optional `EncounterStatus`), `page` (default `0`), `size` (`1`–`100`, default `20`) | No | `200 OK` (`PagedResponse<EncounterResponse>`) | `400` |
 | `GET` | `/api/v1/encounters/{id}` | — | No | `200 OK` | `400`, `404` |
+| `GET` | `/api/v1/encounters/{id}/events` | Query: `page` (default `0`), `size` (`1`–`100`, default `20`) | No | `200 OK` (`PagedResponse<AuditEventResponse>`) | `400`, `404` |
+| `GET` | `/api/v1/encounters/{id}/stream` | `Accept: text/event-stream` | No | `200 OK` (`SseEmitter` streaming `AuditEventResponse` after commit) | `400`, `404`, `409` (subscriber limit) |
 | `DELETE` | `/api/encounters/{id}` | — | Optional | `204 No Content` (no body) | `400`, `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/participants` | `AddParticipantRequest` | Optional | `200 OK` | `400` (not `PENDING`, duplicate `combatantId`, missing non-character `name`), `404` (encounter or `CHARACTER` missing), `409`, `412` |
 | `DELETE` | `/api/encounters/{id}/participants/{combatantId}` | — | Optional | `200 OK` | `400` (`COMPLETED` encounter), `404` (encounter or participant missing), `409`, `412` (removing the final participant from an `ACTIVE` encounter auto-completes it to `COMPLETED`) |
 | `POST` | `/api/encounters/{id}/start` | Optional `StartEncounterRequest` | Optional | `200 OK` | `400` (not `PENDING`, empty participants, invalid manual roll), `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/next-turn` | — | Optional | `200 OK` | `400` (not `ACTIVE`), `404`, `409`, `412` |
 | `POST` | `/api/encounters/{id}/end` | — | Optional | `200 OK` | `400` (already `COMPLETED`), `404`, `409`, `412` |
+
+### 4.4 Real-Time Committed Event Stream (`/api/v1/events` and `/api/events`) — 1 Endpoint
+
+Implemented in [`EventStreamController.java`](../src/main/java/com/themis/engine/api/event/EventStreamController.java).
+
+| Method | Path | Query Params | `If-Match` | Success Status | Key Error Statuses |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/api/v1/events/stream` | Query: `encounterId` (optional), `characterId` (optional) | No | `200 OK` (`text/event-stream`, initial `connected` frame followed by committed `AuditEventResponse` frames) | `400`, `409` (subscriber limit) |
 
 ---
 
@@ -430,6 +443,8 @@ Validation: map size `max = 256`, map keys `@NotBlank @Size(max = 255)`, values 
 | `ActionType` | `STANDARD`, `MOVE`, `SWIFT`, `FREE`, `FULL_ROUND` |
 | `CombatantType` | `CHARACTER`, `LAIR_ACTION`, `ENVIRONMENT` |
 | `EncounterStatus` | `PENDING`, `ACTIVE`, `COMPLETED` |
+| `SuppressionReason` | `ZERO_VALUE`, `SAME_SOURCE_DOES_NOT_STACK`, `NON_STACKING_TYPE_SUPERSEDED` |
+| `DomainEventType` | `CHARACTER_DAMAGED`, `CHARACTER_HEALED`, `CHARACTER_RESTED`, `CONDITION_APPLIED`, `CONDITION_EXPIRED`, `ATTACK_RESOLVED`, `ENCOUNTER_STARTED`, `TURN_ADVANCED`, `ENCOUNTER_COMPLETED` |
 
 ---
 

@@ -750,4 +750,80 @@ class CharacterControllerTest {
                 .andExpect(jsonPath("$.paths['/api/v1/encounters']").exists());
     }
 
+    @Test
+    void testExplainStatsV1ReturnsSuppressedModifiersArmorCapAndWeaponBreakdown() throws Exception {
+        CreateCharacterRequest req = new CreateCharacterRequest(
+            "explain-api-char", "Valeros", 1,
+            16, 18, 12, 10, 10, 10,
+            12, 1, 2, 4, 0
+        );
+        mockMvc.perform(post("/api/v1/characters")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated());
+
+        EquipArmorRequest armor = new EquipArmorRequest(
+            "scale-mail", "Scale Mail",
+            Map.of(StatType.ARMOR_CLASS, List.of(new ModifierDto(5, ModifierType.ARMOR, new ModifierSourceDto("scale-mail", "Scale Mail", SourceType.ITEM)))),
+            3
+        );
+        mockMvc.perform(post("/api/v1/characters/explain-api-char/equip-armor")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(armor)))
+                .andExpect(status().isOk());
+
+        EquipItemRequest bracers = new EquipItemRequest(
+            "bracers-2", "Bracers of Armor +2",
+            Map.of(StatType.ARMOR_CLASS, List.of(new ModifierDto(2, ModifierType.ARMOR, new ModifierSourceDto("bracers-2", "Bracers +2", SourceType.ITEM))))
+        );
+        mockMvc.perform(post("/api/v1/characters/explain-api-char/equip-item")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(bracers)))
+                .andExpect(status().isOk());
+
+        EquipWeaponRequest sword = new EquipWeaponRequest(
+            "magic-blade", "Longsword +1", WeaponType.MELEE,
+            Map.of(StatType.ATTACK_ROLL, List.of(new ModifierDto(1, ModifierType.ENHANCEMENT, new ModifierSourceDto("magic-blade", "Longsword +1", SourceType.ITEM)))),
+            "1d8+1", 19, 2
+        );
+        mockMvc.perform(post("/api/v1/characters/explain-api-char/equip-weapon")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(sword)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/characters/explain-api-char/stats/ARMOR_CLASS/explain")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.statType").value("ARMOR_CLASS"))
+                .andExpect(jsonPath("$.armorMaxDexBonus").value(3))
+                .andExpect(jsonPath("$.armorDexCapApplied").value(true))
+                .andExpect(jsonPath("$.finalValue").value(18))
+                .andExpect(jsonPath("$.suppressedModifiers.length()").value(1))
+                .andExpect(jsonPath("$.suppressedModifiers[0].reason").value("NON_STACKING_TYPE_SUPERSEDED"));
+
+        mockMvc.perform(get("/api/v1/characters/explain-api-char/stats/ATTACK_ROLL/explain")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14")
+                .param("weaponId", "magic-blade"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.weaponId").value("magic-blade"))
+                .andExpect(jsonPath("$.finalValue").value(5));
+
+        mockMvc.perform(get("/api/v1/characters/explain-api-char/stats/explain")
+                .header("X-API-KEY", "default-dev-key")
+                .header("X-Forwarded-For", "198.51.100.14"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ARMOR_CLASS.finalValue").value(18))
+                .andExpect(jsonPath("$.FORTITUDE.finalValue").value(3));
+    }
+
 }

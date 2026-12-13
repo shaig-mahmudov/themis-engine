@@ -1,43 +1,28 @@
 package com.themis.engine.domain;
 
-import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * The primary Aggregate Root representing a Pathfinder 1e character.
- * Automates statistics calculations by integrating the Modifier Stacking Engine.
+ * Coordinates focused internal domain components ({@link StatBlock}, {@link HealthState},
+ * {@link EquipmentLoadout}, {@link EffectCollection}, {@link TurnState}, and
+ * {@link SpellcastingCollection}) while preserving aggregate invariants.
  */
 public class Character implements java.io.Serializable {
     private static final long serialVersionUID = 1L;
+
     private final String id;
     private final String name;
-    private final int level;
     private Long version;
 
-    // Attributes
-    private final Map<StatType, Attribute> attributes = new HashMap<>();
-
-    // Derived Statistics
-    private final Map<StatType, DerivedStat> saves = new HashMap<>();
-    private final DerivedStat armorClass;
-    private final int baseHitPoints;
-    private final int baseAttackBonus;
-    
-    private final ModifierStack hitPointsModifierStack = new ModifierStack();
-    private final ModifierStack baseAttackBonusModifierStack = new ModifierStack();
-    private final ModifierStack attackRollModifierStack = new ModifierStack();
-    private final ModifierStack damageRollModifierStack = new ModifierStack();
-
-    // State
-    private int currentDamage = 0;
-    private final List<EquippableItem> equippedItems = new ArrayList<>();
-    private final List<Weapon> equippedWeapons = new ArrayList<>();
-    private final List<Armor> equippedArmors = new ArrayList<>();
-    private final List<Condition> activeConditions = new ArrayList<>();
+    private final StatBlock statBlock;
+    private final HealthState healthState = new HealthState();
+    private final EquipmentLoadout equipmentLoadout = new EquipmentLoadout();
+    private final EffectCollection effectCollection = new EffectCollection();
     private final TurnState turnState = new TurnState();
-    private SpellcastingFeature spellcastingFeature;
+    private final SpellcastingCollection spellcastingCollection = new SpellcastingCollection();
 
     public Character(
         String id,
@@ -61,48 +46,27 @@ public class Character implements java.io.Serializable {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("Character Name cannot be null or blank");
         }
-        if (level < 1) {
-            throw new IllegalArgumentException("Character Level must be at least 1");
-        }
-        if (baseStr < 1 || baseDex < 1 || baseCon < 1 || baseInt < 1 || baseWis < 1 || baseCha < 1) {
-            throw new IllegalArgumentException("Base ability scores must be at least 1");
-        }
-        if (baseHitPoints < 1) {
-            throw new IllegalArgumentException("Base hit points must be at least 1");
-        }
-        if (baseAttackBonus < 0) {
-            throw new IllegalArgumentException("Base attack bonus cannot be negative");
-        }
-        if (baseFortitude < 0 || baseReflex < 0 || baseWill < 0) {
-            throw new IllegalArgumentException("Base saving throws cannot be negative");
-        }
 
         this.id = id;
         this.name = name;
-        this.level = level;
         this.version = null;
-
-        // Initialize Attributes
-        this.attributes.put(StatType.STRENGTH, new Attribute(baseStr));
-        this.attributes.put(StatType.DEXTERITY, new Attribute(baseDex));
-        this.attributes.put(StatType.CONSTITUTION, new Attribute(baseCon));
-        this.attributes.put(StatType.INTELLIGENCE, new Attribute(baseInt));
-        this.attributes.put(StatType.WISDOM, new Attribute(baseWis));
-        this.attributes.put(StatType.CHARISMA, new Attribute(baseCha));
-
-        // Initialize Saves
-        this.saves.put(StatType.FORTITUDE, new DerivedStat(baseFortitude));
-        this.saves.put(StatType.REFLEX, new DerivedStat(baseReflex));
-        this.saves.put(StatType.WILL, new DerivedStat(baseWill));
-
-        // AC starts with a base of 10
-        this.armorClass = new DerivedStat(10);
-
-        this.baseHitPoints = baseHitPoints;
-        this.baseAttackBonus = baseAttackBonus;
+        this.statBlock = new StatBlock(
+            level,
+            baseStr,
+            baseDex,
+            baseCon,
+            baseInt,
+            baseWis,
+            baseCha,
+            baseHitPoints,
+            baseAttackBonus,
+            baseFortitude,
+            baseReflex,
+            baseWill
+        );
     }
 
-    // --- Getters ---
+    // --- Identity & Concurrency Metadata ---
 
     public String getId() {
         return id;
@@ -113,7 +77,7 @@ public class Character implements java.io.Serializable {
     }
 
     public int getLevel() {
-        return level;
+        return statBlock.getLevel();
     }
 
     /**
@@ -131,46 +95,37 @@ public class Character implements java.io.Serializable {
         this.version = version;
     }
 
+    // --- Statistics & Explainability ---
+
     public int getAttributeScore(StatType type) {
-        Attribute attr = attributes.get(type);
-        if (attr == null) {
-            throw new IllegalArgumentException("Invalid attribute type: " + type);
-        }
-        return attr.getScore();
+        return statBlock.getAttributeScore(type);
     }
 
     public int getAttributeModifier(StatType type) {
-        Attribute attr = attributes.get(type);
-        if (attr == null) {
-            throw new IllegalArgumentException("Invalid attribute type: " + type);
-        }
-        return attr.getModifier();
+        return statBlock.getAttributeModifier(type);
     }
 
     /**
      * Calculates Max HP based on base HP + (Constitution Modifier * Level) + HP Modifiers.
      */
     public int getMaxHitPoints() {
-        int conModifier = getAttributeModifier(StatType.CONSTITUTION);
-        int rawHP = baseHitPoints + (conModifier * level) + hitPointsModifierStack.getTotal();
-        // In Pathfinder, you always gain at least 1 HP per level, even with negative Constitution
-        return Math.max(level, rawHP);
+        return statBlock.getMaxHitPoints();
     }
 
     public int getCurrentHitPoints() {
-        return getMaxHitPoints() - currentDamage;
+        return healthState.getCurrentHitPoints(getMaxHitPoints());
     }
 
     public int getBaseAttackBonus() {
-        return baseAttackBonus + baseAttackBonusModifierStack.getTotal();
+        return statBlock.getBaseAttackBonus();
     }
 
     public int getAttackRollModifier() {
-        return attackRollModifierStack.getTotal();
+        return statBlock.getAttackRollModifier();
     }
 
     public int getDamageRollModifier() {
-        return damageRollModifierStack.getTotal();
+        return statBlock.getDamageRollModifier();
     }
 
     /**
@@ -178,14 +133,7 @@ public class Character implements java.io.Serializable {
      * combining character-wide ATTACK_ROLL modifiers with the weapon's own attack modifiers.
      */
     public int getAttackBonusWith(Weapon weapon) {
-        if (weapon == null) {
-            throw new IllegalArgumentException("Weapon cannot be null");
-        }
-        ModifierStack combined = new ModifierStack();
-        attackRollModifierStack.getModifiers().forEach(combined::add);
-        weapon.getModifiersFor(StatType.ATTACK_ROLL).forEach(combined::add);
-        weapon.getModifiersFor(StatType.BASE_ATTACK_BONUS).forEach(combined::add);
-        return combined.getTotal();
+        return statBlock.getAttackBonusWith(weapon);
     }
 
     /**
@@ -193,148 +141,144 @@ public class Character implements java.io.Serializable {
      * combining character-wide DAMAGE_ROLL modifiers with the weapon's own damage modifiers.
      */
     public int getDamageBonusWith(Weapon weapon) {
-        if (weapon == null) {
-            throw new IllegalArgumentException("Weapon cannot be null");
-        }
-        ModifierStack combined = new ModifierStack();
-        damageRollModifierStack.getModifiers().forEach(combined::add);
-        weapon.getModifiersFor(StatType.DAMAGE_ROLL).forEach(combined::add);
-        return combined.getTotal();
+        return statBlock.getDamageBonusWith(weapon);
     }
 
     public int getBaseAttackBonusRaw() {
-        return baseAttackBonus;
+        return statBlock.getBaseAttackBonusRaw();
     }
 
     public int getBaseHitPoints() {
-        return baseHitPoints;
+        return statBlock.getBaseHitPoints();
     }
 
     public int getBaseAttribute(StatType type) {
-        Attribute attr = attributes.get(type);
-        if (attr == null) {
-            throw new IllegalArgumentException("Invalid attribute type: " + type);
-        }
-        return attr.getBaseScore();
+        return statBlock.getBaseAttribute(type);
     }
 
     public int getBaseSave(StatType type) {
-        DerivedStat save = saves.get(type);
-        if (save == null) {
-            throw new IllegalArgumentException("Invalid saving throw type: " + type);
-        }
-        return save.getBaseValue();
+        return statBlock.getBaseSave(type);
     }
 
     public int getCurrentDamage() {
-        return currentDamage;
+        return healthState.getCurrentDamage();
     }
 
-    private static final ModifierSource BASE_DEXTERITY_AC_SOURCE =
-        new ModifierSource("attribute-dexterity", "Dexterity", SourceType.GENERIC);
-
     public int getArmorClass() {
-        int dexModifier = getAttributeModifier(StatType.DEXTERITY);
-
-        // Separate any explicit DEXTERITY-typed AC modifiers from other AC modifiers so that
-        // non-stacking DEXTERITY rules and armor maxDexterityBonus caps apply uniformly.
-        ModifierStack dexAcStack = new ModifierStack();
-        dexAcStack.add(new Modifier(dexModifier, ModifierType.DEXTERITY, BASE_DEXTERITY_AC_SOURCE));
-        ModifierStack otherAcStack = new ModifierStack();
-
-        for (Modifier mod : armorClass.getModifierStack().getModifiers()) {
-            if (mod.type() == ModifierType.DEXTERITY) {
-                dexAcStack.add(mod);
-            } else {
-                otherAcStack.add(mod);
-            }
-        }
-
-        int effectiveDexModifier = dexAcStack.getTotal();
-
-        Integer minMaxDex = equippedArmors.stream()
-            .map(Armor::maxDexterityBonus)
-            .filter(java.util.Objects::nonNull)
-            .reduce(Integer::min)
-            .orElse(null);
-        if (minMaxDex != null && effectiveDexModifier > minMaxDex) {
-            effectiveDexModifier = minMaxDex;
-        }
-
-        return armorClass.getBaseValue() + effectiveDexModifier + otherAcStack.getTotal();
+        return statBlock.getArmorClass(equipmentLoadout.getLowestMaxDexterityBonus());
     }
 
     public int getSave(StatType saveType) {
-        DerivedStat save = saves.get(saveType);
-        if (save == null) {
-            throw new IllegalArgumentException("Invalid saving throw type: " + saveType);
-        }
-        
-        int attributeModifier = switch (saveType) {
-            case FORTITUDE -> getAttributeModifier(StatType.CONSTITUTION);
-            case REFLEX -> getAttributeModifier(StatType.DEXTERITY);
-            case WILL -> getAttributeModifier(StatType.WISDOM);
-            default -> throw new IllegalArgumentException("StatType is not a saving throw: " + saveType);
-        };
-
-        return save.getValue(attributeModifier);
+        return statBlock.getSave(saveType);
     }
 
+    /**
+     * Produces a detailed calculation breakdown for a single {@link StatType}.
+     */
+    public StatBreakdown explainStat(StatType statType) {
+        return explainStat(statType, null);
+    }
+
+    /**
+     * Produces a detailed calculation breakdown for {@code statType}, optionally scoped
+     * to a specific equipped {@code weaponId} when explaining {@code ATTACK_ROLL} or {@code DAMAGE_ROLL}.
+     */
+    public StatBreakdown explainStat(StatType statType, String weaponId) {
+        Weapon weapon = null;
+        if (weaponId != null && !weaponId.isBlank()) {
+            weapon = equipmentLoadout.findWeaponById(weaponId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                    "Weapon " + weaponId + " is not equipped on character " + id
+                ));
+        }
+        Integer maxDexCap = equipmentLoadout.getLowestMaxDexterityBonus();
+        return statBlock.explainStat(statType, maxDexCap, weapon);
+    }
+
+    /**
+     * Produces detailed calculation breakdowns across every {@link StatType}.
+     */
+    public Map<StatType, StatBreakdown> explainAllStats() {
+        Integer maxDexCap = equipmentLoadout.getLowestMaxDexterityBonus();
+        Map<StatType, StatBreakdown> result = new EnumMap<>(StatType.class);
+        for (StatType statType : StatType.values()) {
+            result.put(statType, statBlock.explainStat(statType, maxDexCap, null));
+        }
+        return Map.copyOf(result);
+    }
+
+    // --- Component Views ---
+
     public List<EquippableItem> getEquippedItems() {
-        return List.copyOf(equippedItems);
+        return equipmentLoadout.getEquippedItems();
     }
 
     public List<Weapon> getEquippedWeapons() {
-        return List.copyOf(equippedWeapons);
+        return equipmentLoadout.getEquippedWeapons();
     }
 
     public List<Armor> getEquippedArmors() {
-        return List.copyOf(equippedArmors);
+        return equipmentLoadout.getEquippedArmors();
     }
 
     public List<Condition> getActiveConditions() {
-        return List.copyOf(activeConditions);
+        return effectCollection.getActiveConditions();
     }
 
     public TurnState getTurnState() {
         return turnState;
     }
 
+    // --- Spellcasting (Single Primary + Multi-Progression Support) ---
+
     public SpellcastingFeature getSpellcastingFeature() {
-        return spellcastingFeature;
+        return spellcastingCollection.getPrimaryFeature();
     }
 
     public void setSpellcastingFeature(SpellcastingFeature spellcastingFeature) {
-        this.spellcastingFeature = spellcastingFeature;
+        spellcastingCollection.setPrimaryFeature(spellcastingFeature);
+    }
+
+    public void putSpellcastingProgression(String progressionId, SpellcastingFeature feature) {
+        spellcastingCollection.putProgression(progressionId, feature);
+    }
+
+    public boolean removeSpellcastingProgression(String progressionId) {
+        return spellcastingCollection.removeProgression(progressionId);
+    }
+
+    public SpellcastingFeature getSpellcastingProgression(String progressionId) {
+        return spellcastingCollection.getProgression(progressionId);
+    }
+
+    public Map<String, SpellcastingFeature> getSpellcastingProgressions() {
+        return spellcastingCollection.getProgressions();
     }
 
     /**
-     * Dynamically calculates the spell save DC for a spell level based on the character's current attributes.
+     * Dynamically calculates the spell save DC for a spell level based on the character's primary spellcasting progression.
      */
     public int getSpellSaveDC(int spellLevel) {
-        if (spellcastingFeature == null) {
+        SpellcastingFeature primary = spellcastingCollection.getPrimaryFeature();
+        if (primary == null) {
             throw new IllegalStateException("Character has no spellcasting feature configured");
         }
-        int modifier = getAttributeModifier(spellcastingFeature.getCastingAttribute());
-        return spellcastingFeature.calculateSaveDC(spellLevel, modifier);
+        int modifier = getAttributeModifier(primary.getCastingAttribute());
+        return primary.calculateSaveDC(spellLevel, modifier);
+    }
+
+    public int getSpellSaveDC(String progressionId, int spellLevel) {
+        return spellcastingCollection.calculateSaveDC(progressionId, spellLevel, statBlock);
     }
 
     // --- Damage / Healing logic ---
 
     public void damage(int amount) {
-        if (amount < 0) {
-            throw new IllegalArgumentException("Damage amount cannot be negative");
-        }
-        long maxDamage = Math.max(0L, (long) getMaxHitPoints() + getAttributeScore(StatType.CONSTITUTION));
-        long nextDamage = (long) currentDamage + amount;
-        currentDamage = (int) Math.clamp(nextDamage, 0L, maxDamage);
+        healthState.damage(amount, getMaxHitPoints(), getAttributeScore(StatType.CONSTITUTION));
     }
 
     public void heal(int amount) {
-        if (amount < 0) {
-            throw new IllegalArgumentException("Healing amount cannot be negative");
-        }
-        currentDamage = Math.max(0, currentDamage - amount);
+        healthState.heal(amount);
     }
 
     /**
@@ -342,14 +286,11 @@ public class Character implements java.io.Serializable {
      * current Constitution or max-HP modifiers.
      */
     public void restoreCurrentDamage(int currentDamage) {
-        if (currentDamage < 0) {
-            throw new IllegalArgumentException("Current damage cannot be negative");
-        }
-        this.currentDamage = currentDamage;
+        healthState.restoreCurrentDamage(currentDamage);
     }
 
     /**
-     * Rests the character, resetting turn actions, recovering spell slots,
+     * Rests the character, resetting turn actions, recovering all spell slots,
      * and clearing all accumulated damage (including from negative hit points).
      * Dead characters cannot rest back to life.
      */
@@ -358,21 +299,19 @@ public class Character implements java.io.Serializable {
             throw new IllegalStateException("Cannot rest while dead");
         }
         turnState.reset();
-        if (spellcastingFeature != null) {
-            spellcastingFeature.restAndRecover();
-        }
-        currentDamage = 0;
+        spellcastingCollection.restAndRecoverAll();
+        healthState.resetDamage();
     }
 
     public boolean isConscious() {
-        return getCurrentHitPoints() >= 0;
+        return healthState.isConscious(getMaxHitPoints());
     }
 
     /**
      * In Pathfinder 1e, you die when your negative HP is equal to or greater than your Constitution SCORE.
      */
     public boolean isDead() {
-        return getCurrentHitPoints() <= -getAttributeScore(StatType.CONSTITUTION);
+        return healthState.isDead(getMaxHitPoints(), getAttributeScore(StatType.CONSTITUTION));
     }
 
     // --- Action & Spellcasting execution ---
@@ -391,141 +330,77 @@ public class Character implements java.io.Serializable {
         if (!isConscious() || isDead()) {
             throw new IllegalStateException("Cannot cast spells while unconscious or dead");
         }
-        if (spellcastingFeature == null) {
+        SpellcastingFeature primary = spellcastingCollection.getPrimaryFeature();
+        if (primary == null) {
             throw new IllegalStateException("Character has no spellcasting feature");
         }
-        spellcastingFeature.consumeSlot(spellLevel);
+        primary.consumeSlot(spellLevel);
+    }
+
+    public void consumeSpellSlot(String progressionId, int spellLevel) {
+        if (!isConscious() || isDead()) {
+            throw new IllegalStateException("Cannot cast spells while unconscious or dead");
+        }
+        spellcastingCollection.consumeSlot(progressionId, spellLevel);
     }
 
     // --- Equipment & Conditions logic ---
 
     public void equip(EquippableItem item) {
-        if (item == null) {
-            throw new IllegalArgumentException("Cannot equip null item");
-        }
-        unequipItemById(item.id());
-        equippedItems.add(item);
-        applyModifiers(item.modifiers());
+        equipmentLoadout.equip(item, statBlock);
     }
 
     public boolean unequip(EquippableItem item) {
         if (item == null) {
             throw new IllegalArgumentException("Cannot unequip null item");
         }
-        return unequipItemById(item.id());
+        return equipmentLoadout.unequipItemById(item.id(), statBlock);
     }
 
     public boolean unequipItemById(String itemId) {
-        if (itemId == null || itemId.isBlank()) {
-            throw new IllegalArgumentException("Cannot unequip null or blank item ID");
-        }
-        EquippableItem found = equippedItems.stream()
-            .filter(i -> i.id().equals(itemId))
-            .findFirst()
-            .orElse(null);
-        if (found != null && equippedItems.remove(found)) {
-            removeModifiers(found.modifiers());
-            return true;
-        }
-        return false;
+        return equipmentLoadout.unequipItemById(itemId, statBlock);
     }
 
     public void equipWeapon(Weapon weapon) {
-        if (weapon == null) {
-            throw new IllegalArgumentException("Cannot equip null weapon");
-        }
-        unequipWeaponById(weapon.id());
-        equippedWeapons.add(weapon);
-        applyPassiveWeaponModifiers(weapon.modifiers());
+        equipmentLoadout.equipWeapon(weapon, statBlock);
     }
 
     public boolean unequipWeapon(Weapon weapon) {
         if (weapon == null) {
             throw new IllegalArgumentException("Cannot unequip null weapon");
         }
-        return unequipWeaponById(weapon.id());
+        return equipmentLoadout.unequipWeaponById(weapon.id(), statBlock);
     }
 
     public boolean unequipWeaponById(String weaponId) {
-        if (weaponId == null || weaponId.isBlank()) {
-            throw new IllegalArgumentException("Cannot unequip null or blank weapon ID");
-        }
-        Weapon found = equippedWeapons.stream()
-            .filter(w -> w.id().equals(weaponId))
-            .findFirst()
-            .orElse(null);
-        if (found != null && equippedWeapons.remove(found)) {
-            removePassiveWeaponModifiers(found.modifiers());
-            return true;
-        }
-        return false;
+        return equipmentLoadout.unequipWeaponById(weaponId, statBlock);
     }
 
     public void equipArmor(Armor armor) {
-        if (armor == null) {
-            throw new IllegalArgumentException("Cannot equip null armor");
-        }
-        unequipArmorById(armor.id());
-        equippedArmors.add(armor);
-        applyModifiers(armor.modifiers());
+        equipmentLoadout.equipArmor(armor, statBlock);
     }
 
     public boolean unequipArmor(Armor armor) {
         if (armor == null) {
             throw new IllegalArgumentException("Cannot unequip null armor");
         }
-        return unequipArmorById(armor.id());
+        return equipmentLoadout.unequipArmorById(armor.id(), statBlock);
     }
 
     public boolean unequipArmorById(String armorId) {
-        if (armorId == null || armorId.isBlank()) {
-            throw new IllegalArgumentException("Cannot unequip null or blank armor ID");
-        }
-        Armor found = equippedArmors.stream()
-            .filter(a -> a.id().equals(armorId))
-            .findFirst()
-            .orElse(null);
-        if (found != null && equippedArmors.remove(found)) {
-            removeModifiers(found.modifiers());
-            return true;
-        }
-        return false;
+        return equipmentLoadout.unequipArmorById(armorId, statBlock);
     }
 
     public void applyCondition(Condition condition) {
-        if (condition == null) {
-            throw new IllegalArgumentException("Cannot apply null condition");
-        }
-        removeConditionById(condition.id());
-        activeConditions.add(condition);
-        applyModifiers(condition.modifiers());
+        effectCollection.applyCondition(condition, statBlock);
     }
 
     public boolean removeConditionById(String conditionId) {
-        if (conditionId == null || conditionId.isBlank()) {
-            throw new IllegalArgumentException("Cannot remove null or blank condition ID");
-        }
-        Condition stored = activeConditions.stream()
-            .filter(c -> c.id().equals(conditionId))
-            .findFirst()
-            .orElse(null);
-        return stored != null && removeCondition(stored);
+        return effectCollection.removeConditionById(conditionId, statBlock);
     }
 
     public boolean removeCondition(Condition condition) {
-        if (condition == null) {
-            throw new IllegalArgumentException("Cannot remove null condition");
-        }
-        Condition stored = activeConditions.stream()
-            .filter(c -> c.id().equals(condition.id()))
-            .findFirst()
-            .orElse(null);
-            
-        if (stored != null && activeConditions.remove(stored)) {
-            removeModifiers(stored.modifiers());
-            return true;
-        }
-        return false;
+        return effectCollection.removeCondition(condition, statBlock);
     }
 
     /**
@@ -533,105 +408,16 @@ public class Character implements java.io.Serializable {
      * decrements the duration of active conditions by 1 round.
      */
     public void startTurn() {
+        startTurnAndCollectExpired();
+    }
+
+    /**
+     * Starts a new turn for the character and returns all timed conditions that expired
+     * on this tick so callers can publish lifecycle audit events.
+     */
+    public List<Condition> startTurnAndCollectExpired() {
         turnState.reset();
-        
-        List<Condition> toRemove = new ArrayList<>();
-        List<Condition> toUpdate = new ArrayList<>();
-        
-        for (Condition cond : activeConditions) {
-            if (cond.durationRounds() != null) {
-                int remaining = cond.durationRounds() - 1;
-                if (remaining <= 0) {
-                    toRemove.add(cond);
-                } else {
-                    toUpdate.add(cond.withDuration(remaining));
-                }
-            }
-        }
-        
-        for (Condition cond : toRemove) {
-            removeCondition(cond);
-        }
-        
-        for (Condition updated : toUpdate) {
-            int index = -1;
-            for (int i = 0; i < activeConditions.size(); i++) {
-                if (activeConditions.get(i).id().equals(updated.id())) {
-                    index = i;
-                    break;
-                }
-            }
-            if (index != -1) {
-                activeConditions.set(index, updated);
-            }
-        }
-    }
-
-    // --- Internal Modifier Helpers ---
-
-    private static boolean isWeaponScopedStat(StatType statType) {
-        return statType == StatType.ATTACK_ROLL
-            || statType == StatType.DAMAGE_ROLL
-            || statType == StatType.BASE_ATTACK_BONUS;
-    }
-
-    private void applyPassiveWeaponModifiers(Map<StatType, List<Modifier>> modifiersMap) {
-        for (Map.Entry<StatType, List<Modifier>> entry : modifiersMap.entrySet()) {
-            if (!isWeaponScopedStat(entry.getKey())) {
-                ModifierStack stack = getModifierStackFor(entry.getKey());
-                if (stack != null) {
-                    entry.getValue().forEach(stack::add);
-                }
-            }
-        }
-    }
-
-    private void removePassiveWeaponModifiers(Map<StatType, List<Modifier>> modifiersMap) {
-        for (Map.Entry<StatType, List<Modifier>> entry : modifiersMap.entrySet()) {
-            if (!isWeaponScopedStat(entry.getKey())) {
-                ModifierStack stack = getModifierStackFor(entry.getKey());
-                if (stack != null) {
-                    entry.getValue().forEach(stack::remove);
-                }
-            }
-        }
-    }
-
-    private void applyModifiers(Map<StatType, List<Modifier>> modifiersMap) {
-        for (Map.Entry<StatType, List<Modifier>> entry : modifiersMap.entrySet()) {
-            ModifierStack stack = getModifierStackFor(entry.getKey());
-            if (stack != null) {
-                entry.getValue().forEach(stack::add);
-            }
-        }
-    }
-
-    private void removeModifiers(Map<StatType, List<Modifier>> modifiersMap) {
-        for (Map.Entry<StatType, List<Modifier>> entry : modifiersMap.entrySet()) {
-            ModifierStack stack = getModifierStackFor(entry.getKey());
-            if (stack != null) {
-                entry.getValue().forEach(stack::remove);
-            }
-        }
-    }
-
-    private ModifierStack getModifierStackFor(StatType statType) {
-        if (attributes.containsKey(statType)) {
-            return attributes.get(statType).getModifierStack();
-        } else if (saves.containsKey(statType)) {
-            return saves.get(statType).getModifierStack();
-        } else if (statType == StatType.ARMOR_CLASS) {
-            return armorClass.getModifierStack();
-        } else if (statType == StatType.HIT_POINTS) {
-            return hitPointsModifierStack;
-        } else if (statType == StatType.BASE_ATTACK_BONUS) {
-            return baseAttackBonusModifierStack;
-        } else if (statType == StatType.ATTACK_ROLL) {
-            return attackRollModifierStack;
-        } else if (statType == StatType.DAMAGE_ROLL) {
-            return damageRollModifierStack;
-        }
-        return null;
+        return effectCollection.tickRoundOnTurnStart(statBlock);
     }
 
     @Override

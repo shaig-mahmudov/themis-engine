@@ -1,6 +1,6 @@
 # Configuration, Deployment, and Operations
 
-**Last Updated:** 2026-12-11
+**Last Updated:** 2026-12-13
 
 This guide covers runtime configuration, Docker packaging, security and rate limiting, Redis snapshot caching, structured logging, and Micrometer Prometheus observability.
 
@@ -40,6 +40,8 @@ Production defaults live in [`src/main/resources/application.yaml`](../src/main/
 | `THEMIS_IDEMPOTENCY_TTL` | `themis.idempotency.ttl` | `1h` | `1h` | Retention TTL for completed `Idempotency-Key` responses |
 | `THEMIS_IDEMPOTENCY_IN_PROGRESS_TTL` | `themis.idempotency.in-progress-ttl` | `30s` | `30s` | Lock TTL for in-flight `Idempotency-Key` requests |
 | `THEMIS_IDEMPOTENCY_MAX_ENTRIES` | `themis.idempotency.max-entries` | `10000` | `512` | Max entries retained by `InMemoryIdempotencyBackend` |
+| `THEMIS_EVENTS_SSE_TIMEOUT_MS` | `themis.events.sse-timeout-ms` | `300000` | `300000` | Idle timeout (ms) for SSE event stream connections |
+| `THEMIS_EVENTS_MAX_SUBSCRIBERS` | `themis.events.max-subscribers` | `256` | `256` | Maximum concurrent SSE subscribers tracked by `CommittedEventSubscriptionRegistry` |
 | `THEMIS_OPENAPI_ENABLED` | `themis.openapi.enabled`, `springdoc.*` | `true` | `true` | Exposes `/v3/api-docs` and `/swagger-ui.html` (set `false` in hardened prod) |
 | `MANAGEMENT_HEALTH_REDIS_ENABLED` | `management.health.redis.enabled` | `true` (Spring Boot default) | `false` | Controls Redis health indicator |
 | `SPRING_PROFILES_ACTIVE` | `spring.profiles.active` | *(none)* | *(none)* | Set to `prod` for Logstash JSON console logging |
@@ -133,5 +135,7 @@ Configured in [`SecurityConfiguration.java`](../src/main/java/com/themis/engine/
 | `themis.encounter.operation.time` | Timer | `operation` (`create`, `add_participant`, `remove_participant`, `start`, `next_turn`, `end`, `delete`), `outcome` (`success`, `not_found`, `conflict`, `error`) | Recorded once per terminal encounter command attempt. |
 | `themis.optimistic_lock.retry.count` | Counter | `service` (`character`, `combat`, `encounter`), `operation` | Incremented on each optimistic-lock retry before the final attempt. |
 | `themis.cache.error.count` | Counter | `cache`, `operation` (`get`, `put`, `evict`, `clear`) | Incremented by `ResilientCacheErrorHandler` when a cache operation fails and falls back to PostgreSQL. |
+| `themis.events.published.count` | Counter | `type` (`DomainEventType`) | Incremented when [`CommittedDomainEventProjectionListener`](../src/main/java/com/themis/engine/infrastructure/event/CommittedDomainEventProjectionListener.java) appends a committed domain event to `domain_audit_events`. |
+| `themis.events.audit.error.count` | Counter | `type` (`DomainEventType`) | Incremented if persisting a post-commit audit event fails. |
 
 When a transient optimistic-lock conflict triggers a retry (`attempt < MAX_RETRY_ATTEMPTS`), intermediate attempts increment `themis.optimistic_lock.retry.count` and suppress final operation counters/timers so retries do not double-count business operations.

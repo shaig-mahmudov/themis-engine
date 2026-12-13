@@ -11,6 +11,7 @@ This directory contains the architecture decisions for Themis Engine. Each decis
 | [ADR-003](ADR-003-hit-points-tracking-structure.md) | Hit Points Tracking Structure | Accepted |
 | [ADR-004](ADR-004-optimistic-locking-and-etag-preconditions.md) | Optimistic Locking, Retries, and ETag Preconditions | Accepted |
 | [ADR-005](ADR-005-snapshot-redis-caching-and-rollback-eviction.md) | Deterministic Snapshot Redis Caching and Rollback Eviction | Accepted |
+| [ADR-006](ADR-006-character-decomposition-explainable-stats-and-committed-events.md) | Character Decomposition, Explainable Stat Breakdowns, and Committed Domain Events | Accepted |
 
 ## Conventions
 

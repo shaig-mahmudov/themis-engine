@@ -17,12 +17,12 @@ Themis Engine is a backend rules, character, combat, and encounter management se
 - **Action Economy & Spellcasting:** `STANDARD`, `MOVE`, `SWIFT`, `FREE`, and `FULL_ROUND` tracking (including `STANDARD` -> `MOVE` downgrade), plus spellcasting configuration (levels `0`–`9`), slot consumption/recovery, and dynamic Spell Save DCs.
 - **Combat Attack Resolution:** `MELEE`/`RANGED`/`FINESSE` attack math, natural `20` auto-hit / natural `1` auto-miss, critical threat & confirmation rolls, multiplied critical damage, and automatic `STANDARD` action consumption.
 - **Turn-Based Encounters:** `PENDING -> ACTIVE -> COMPLETED` lifecycle, `CHARACTER` / `LAIR_ACTION` / `ENVIRONMENT` combatants, hybrid manual + `1d20` initiative rolling, deterministic tie-breakers, round/turn advancement, and automatic `startTurn()` triggers.
-- **Persistence, Caching & Concurrency:** PostgreSQL with Flyway migrations (`V1`–`V9`), lazy batched / entity-graph collection loading (`open-in-view: false`), deterministic immutable JSON snapshot caching in Redis (with immediate rollback eviction and versioned keys), `ETag`/`If-Match` preconditions (`412 Precondition Failed`), and automatic optimistic-lock retries (`@Retryable`, `409 Conflict` when exhausted).
+- **Persistence, Caching & Concurrency:** PostgreSQL with Flyway migrations (`V1`–`V10`), lazy batched / entity-graph collection loading (`open-in-view: false`), deterministic immutable JSON snapshot caching in Redis (with immediate rollback eviction and versioned keys), `ETag`/`If-Match` preconditions (`412 Precondition Failed`), and automatic optimistic-lock retries (`@Retryable`, `409 Conflict` when exhausted).
+- **Explainable Rules, Audit Log & Real-Time SSE:** Decomposed `Character` internal domain components (`StatBlock`, `HealthState`, `EquipmentLoadout`, `EffectCollection`, `SpellcastingCollection`), `StatBreakdown` explanation endpoints showing applied/suppressed modifiers and armor Dex caps, append-only `domain_audit_events` (`AFTER_COMMIT`), and live Server-Sent Events (`text/event-stream`).
 - **Security, API Docs & Observability:** Constant-time SHA-256 `X-API-KEY` authentication supporting scoped keys (`READ`, `WRITE`, `METRICS`) and zero-downtime key rotation (`THEMIS_API_KEYS`), HTTP `Idempotency-Key` deduplication (Redis / in-memory), distributed Redis Lua rate limiting (`100` req/min per IP) with Bucket4j fallback, OpenAPI 3 / Swagger UI (`/api/v1` + paginated list endpoints), `/actuator/health` & `/actuator/prometheus`, custom Micrometer counters/timers, `X-Correlation-Id` tracing, and Logstash JSON logging (`prod` profile).
 
 ### Currently Out of Scope (Roadmap Backlog)
-- Real-time WebSocket / STOMP / SSE event push (the unused WebSocket starter was removed until domain events are introduced).
-- Content catalogs (classes, feats, spells, prerequisites, monsters) and multiclass spellcasting progressions.
+- Content catalogs (classes, feats, spells, prerequisites, monsters) and full spell-effect automation.
 - Contextual AC (`touch`, `flat-footed`), combat maneuvers (`CMB`/`CMD`), damage reduction / resistances, nonlethal damage, temporary HP, and attacks of opportunity.
 - User/tenant identity and OAuth2/JWT federation (API-key rotation and `READ`/`WRITE`/`METRICS` scopes are implemented).
 
@@ -47,7 +47,7 @@ flowchart LR
     Adapters --> Cache["Spring Cache / Redis Snapshot Serializers"]
     Adapters --> JPA["Spring Data JPA / Hibernate (@BatchSize / @EntityGraph)"]
     JPA --> PostgreSQL[(PostgreSQL 15)]
-    Flyway["Flyway V1–V9"] --> PostgreSQL
+    Flyway["Flyway V1–V10"] --> PostgreSQL
     Filters --> RedisRL[(Redis 7 Lua Rate Limiter / Bucket4j Fallback)]
 ```
 
@@ -67,7 +67,7 @@ flowchart LR
 | --- | --- | --- |
 | **Language** | Java 21 LTS | Records, switch expressions, `RandomGenerator`, `Math.clamp` |
 | **Framework** | Spring Boot `3.5.15` | Web MVC, Validation, Security, Data JPA, Data Redis, Actuator, AOP |
-| **Database & Migrations** | PostgreSQL `15-alpine` · Flyway (`V1`–`V9`) | System of record with `ddl-auto: validate` and `open-in-view: false` |
+| **Database & Migrations** | PostgreSQL `15-alpine` · Flyway (`V1`–`V10`) | System of record with `ddl-auto: validate` and `open-in-view: false` |
 | **Caching & Rate Limiting** | Redis `7-alpine` · Bucket4j `8.19.0` | Transaction-aware JSON snapshot cache + Lua fixed-window rate limiter with local Bucket4j fallback |
 | **Resilience** | Spring Retry (`spring-retry`) | 3-attempt optimistic-lock backoff (`50ms`–`100ms`, `2.0x`) + deterministic combat roll replay |
 | **API Documentation** | `springdoc-openapi-starter-webmvc-ui` `2.8.5` | OpenAPI 3 spec (`/v3/api-docs`) and Swagger UI (`/swagger-ui.html`) |
@@ -228,11 +228,11 @@ For full details on test profiles, Testcontainers scaffolding, and ArchUnit guar
 
 | Document | Description |
 | --- | --- |
-| [API Reference](docs/API_REFERENCE.md) | Complete reference for all 32 REST endpoints (`/api/v1` + legacy routes), pagination, `Idempotency-Key`, DTO schemas, validation rules, `ETag`/`If-Match`, retry semantics, enums, and error contracts. |
-| [Rules Engine Guide](docs/RULES_ENGINE.md) | Domain mechanics for attributes, modifier stacking, armor Dex caps, HP/death, weapon scoping, timed conditions, action economy, spellcasting, combat, and encounters. |
-| [Configuration & Operations](docs/CONFIGURATION_AND_OPERATIONS.md) | Environment variables, security/CORS, Redis Lua rate limiting, Redis snapshot caching, Docker, logging/MDC, and Micrometer Prometheus metrics. |
-| [Development & Testing](docs/DEVELOPMENT_AND_TESTING.md) | Package layout, all 28 ArchUnit rules, Flyway migration history (`V1`–`V9`), test suites, Testcontainers, and CI pipeline. |
-| [Architecture Decision Records](docs/ADR/DECISIONS.md) | Index of durable architecture decisions (`ADR-001` through `ADR-005`). |
+| [API Reference](docs/API_REFERENCE.md) | Complete reference for all 38 REST endpoints (`/api/v1` + legacy routes), stat explanations, audit log/SSE streams, pagination, `Idempotency-Key`, DTO schemas, `ETag`/`If-Match`, and error contracts. |
+| [Rules Engine Guide](docs/RULES_ENGINE.md) | Domain mechanics for attributes, modifier stacking, explainable `StatBreakdown`s, armor Dex caps, HP/death, weapon scoping, timed conditions, action economy, multi-progression spellcasting, combat, and encounters. |
+| [Configuration & Operations](docs/CONFIGURATION_AND_OPERATIONS.md) | Environment variables, security/CORS, Redis Lua rate limiting, Redis snapshot caching, SSE event limits, Docker, logging/MDC, and Micrometer Prometheus metrics. |
+| [Development & Testing](docs/DEVELOPMENT_AND_TESTING.md) | Package layout, all 28 ArchUnit rules, Flyway migration history (`V1`–`V10`), test suites, Testcontainers, and CI pipeline. |
+| [Architecture Decision Records](docs/ADR/DECISIONS.md) | Index of durable architecture decisions (`ADR-001` through `ADR-006`). |
 | [Project Report](docs/PROJECT_REPORT.md) | Technical maturity assessment, snapshot metrics, security posture, and backlog priorities. |
 | [Architecture & Logic Roadmap](docs/ARCHITECTURE_AND_LOGIC_ROADMAP.md) | Phased delivery roadmap tracking completed milestones and remaining work. |
 | [Implementation Walkthrough](Walkthrough.md) | Chronological phase-by-phase implementation history (Phases 1–13) and verification results. |

@@ -151,7 +151,7 @@ The current feature-subpackage structure under `api/` and `application/` follows
 
 ---
 
-## Phase 3: Decompose the Character Model and Generalize Effects
+## Phase 3: Decompose the Character Model and Generalize Effects (Core Components Completed)
 
 ### Goal
 
@@ -159,14 +159,13 @@ Prevent `Character` from becoming a god object while retaining it as the consist
 
 ### Architecture work
 
-Keep `Character` as the aggregate root, but delegate focused behavior to internal domain components:
+Keep `Character` as the aggregate root, delegating focused behavior to internal domain components:
 
-- `StatBlock` — base attributes, derived statistics, and stat queries.
-- `HealthState` — damage, healing, temporary HP, and life-state rules.
-- `ActionEconomy` — action resources and restrictions.
-- `EquipmentLoadout` — equipped items, weapons, armor, and equipment slots.
-- `EffectCollection` — active effects, duration, stacking, and expiration.
-- `SpellcastingCollection` — one or more casting progressions.
+- `StatBlock` ✅ — base attributes, derived statistics, modifier stacks, and explainable `StatBreakdown` queries.
+- `HealthState` ✅ — cumulative lethal damage tracking, healing, consciousness, and death threshold rules.
+- `EquipmentLoadout` ✅ — equipped items, weapons, armor, and max-Dexterity cap lookup.
+- `EffectCollection` ✅ — active conditions, stacking-group normalization, round ticks, and expiration collection.
+- `SpellcastingCollection` ✅ — one or more casting progressions keyed by ID while preserving `"default"` backward compatibility.
 
 These objects should not become independently mutable repositories. Mutations should still pass through `Character` unless a new consistency boundary is deliberately introduced.
 
@@ -456,13 +455,13 @@ If events must be delivered to external systems reliably, introduce a transactio
 
 - Published OpenAPI contract. ✅ (`/v3/api-docs` and `/swagger-ui.html` + [API Reference](API_REFERENCE.md))
 - Stable error, versioning, idempotency, and concurrency conventions. ✅ (`/api/v1` versioning, `Idempotency-Key` deduplication, `ETag`/`If-Match`, and error contracts published in [API Reference](API_REFERENCE.md))
-- Domain-event-driven real-time updates. ❌
+- Domain-event-driven real-time updates & audit log. ✅ (`AFTER_COMMIT` `CommittedDomainEventProjectionListener` + `V10` `domain_audit_events` + SSE streams)
 - Production metrics, correlation, and cache policy. ✅ (documented in [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md) and [ADR-005](ADR/ADR-005-snapshot-redis-caching-and-rollback-eviction.md))
 
 ### Completion criteria
 
 - Consumers can integrate without reading Java source code. ✅ (OpenAPI + [API Reference](API_REFERENCE.md))
-- Real-time messages are projections of committed state. ❌
+- Real-time messages are projections of committed state. ✅ (`TransactionPhase.AFTER_COMMIT` with `fallbackExecution = false` + `DomainEventsAndSseIntegrationTest` rollback verification)
 - Redis failure behavior is tested and documented. ✅ (documented in [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md); rate limiter & idempotency fallbacks verified in unit tests and live Redis verified in `RedisIntegrationTest`)
 - Operational dashboards expose conflicts, latency, failures, and rule-engine health. ⚠️ (Prometheus metrics exposed at `/actuator/prometheus`; Grafana dashboards/alerts remain operational backlog)
 
@@ -517,12 +516,12 @@ Every phase should satisfy these gates before it is considered complete:
 
 ## Recommended first implementation backlog
 
-Foundational Phase 1/2/6/P0/P1/P2 items are complete (`@Version`, `ETag`/`If-Match`, ArchUnit boundaries, OpenAPI, Prometheus metrics, `CorrelationIdFilter`, `Idempotency-Key` deduplication, `/api/v1` versioning, paginated list/search, encounter-aware combat, and scoped multi-key auth).
+Foundational Phase 1/2/3/6 and P0/P1/P2/P3 items are complete (`@Version`, `ETag`/`If-Match`, ArchUnit boundaries, OpenAPI, Prometheus metrics, `CorrelationIdFilter`, `Idempotency-Key` deduplication, `/api/v1` versioning, paginated list/search, encounter-aware combat, scoped multi-key auth, `Character` internal decomposition, explainable `StatBreakdown` endpoints, and `AFTER_COMMIT` audit log + SSE streaming).
 
-Next strategic milestones (Phase 3+):
+Next strategic milestones (Phase 4 & Phase 7):
 
-1. Decompose `Character` into focused internal components (`StatBlock`, `HealthState`, `EquipmentLoadout`, `EffectCollection`, `SpellcastingCollection`).
-2. Introduce committed domain events (`@TransactionalEventListener(phase = AFTER_COMMIT)`) to drive an audit combat log and real-time WebSocket/SSE projections.
+1. Add contextual AC (`touch`, `flat-footed`), combat maneuvers, resistances/DR, and full spell catalogs behind ADRs.
+2. Add multi-tenant human user identity (JWT/OIDC) if distinct end-user tenants share a deployment.
 
 ## Related documentation
 
@@ -530,8 +529,8 @@ Next strategic milestones (Phase 3+):
 - [API Reference](API_REFERENCE.md) (created 2026-12-11)
 - [Rules Engine Guide](RULES_ENGINE.md) (created 2026-12-11)
 - [Configuration & Operations](CONFIGURATION_AND_OPERATIONS.md) (created 2026-12-11)
-- [Development & Testing](DEVELOPMENT_AND_TESTING.md) (created 2026-12-11)
-- [Project Report](PROJECT_REPORT.md) (refreshed 2026-12-11)
+- [Development & Testing](DEVELOPMENT_AND_TESTING.md) (refreshed 2026-12-13)
+- [Project Report](PROJECT_REPORT.md) (refreshed 2026-12-13)
 - [Implementation Walkthrough](../Walkthrough.md) (refreshed 2026-12-11, covering Phases 1–13)
 - [Architecture Decision Index](ADR/DECISIONS.md)
 - [ADR-001: Modifier Source Representation](ADR/ADR-001-modifier-source-representation.md)
@@ -539,3 +538,4 @@ Next strategic milestones (Phase 3+):
 - [ADR-003: Hit Points Tracking Structure](ADR/ADR-003-hit-points-tracking-structure.md)
 - [ADR-004: Optimistic Locking, Retries, and ETag Preconditions](ADR/ADR-004-optimistic-locking-and-etag-preconditions.md)
 - [ADR-005: Deterministic Snapshot Redis Caching and Rollback Eviction](ADR/ADR-005-snapshot-redis-caching-and-rollback-eviction.md)
+- [ADR-006: Character Decomposition, Explainable Stat Breakdowns, and Committed Domain Events](ADR/ADR-006-character-decomposition-explainable-stats-and-committed-events.md)

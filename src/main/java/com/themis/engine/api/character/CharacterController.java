@@ -7,11 +7,15 @@ import com.themis.engine.api.character.request.EquipArmorRequest;
 import com.themis.engine.api.character.request.EquipItemRequest;
 import com.themis.engine.api.character.request.EquipWeaponRequest;
 import com.themis.engine.api.character.response.CharacterResponse;
+import com.themis.engine.api.character.response.StatBreakdownResponse;
 import com.themis.engine.api.common.IfMatchHeaderParser;
 import com.themis.engine.api.common.dto.PagedResponse;
+import com.themis.engine.api.event.AuditEventApiMapper;
+import com.themis.engine.api.event.response.AuditEventResponse;
 import com.themis.engine.application.character.CharacterCommandService;
 import com.themis.engine.application.character.CharacterQueryService;
 import com.themis.engine.application.character.command.ConfigureSpellcastingCommand;
+import com.themis.engine.application.event.AuditEventQueryService;
 import com.themis.engine.domain.ActionType;
 import com.themis.engine.domain.Character;
 import com.themis.engine.domain.PageResult;
@@ -37,6 +41,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Spring REST Controller exposing character management operations.
@@ -49,15 +54,21 @@ public class CharacterController {
     private final CharacterCommandService characterCommandService;
     private final CharacterQueryService characterQueryService;
     private final CharacterApiMapper mapper;
+    private final AuditEventQueryService auditEventQueryService;
+    private final AuditEventApiMapper auditEventApiMapper;
 
     public CharacterController(
         CharacterCommandService characterCommandService,
         CharacterQueryService characterQueryService,
-        CharacterApiMapper mapper
+        CharacterApiMapper mapper,
+        AuditEventQueryService auditEventQueryService,
+        AuditEventApiMapper auditEventApiMapper
     ) {
         this.characterCommandService = characterCommandService;
         this.characterQueryService = characterQueryService;
         this.mapper = mapper;
+        this.auditEventQueryService = auditEventQueryService;
+        this.auditEventApiMapper = auditEventApiMapper;
     }
 
     @PostMapping
@@ -92,6 +103,39 @@ public class CharacterController {
         return characterQueryService.getCharacter(id)
             .map(c -> buildResponse(HttpStatus.OK, c))
             .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/{id}/stats/explain")
+    public ResponseEntity<Map<StatType, StatBreakdownResponse>> explainAllStats(
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id
+    ) {
+        return characterQueryService.explainAllStats(id)
+            .map(mapper::toStatBreakdownResponseMap)
+            .map(ResponseEntity::ok)
+            .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/{id}/stats/{statType}/explain")
+    public ResponseEntity<StatBreakdownResponse> explainStat(
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
+        @PathVariable StatType statType,
+        @RequestParam(required = false) @Size(max = 255, message = "Weapon ID must not exceed 255 characters") String weaponId
+    ) {
+        return characterQueryService.explainStat(id, statType, weaponId)
+            .map(mapper::toStatBreakdownResponse)
+            .map(ResponseEntity::ok)
+            .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/{id}/events")
+    public ResponseEntity<PagedResponse<AuditEventResponse>> listCharacterEvents(
+        @PathVariable @NotBlank(message = "Character ID cannot be blank") String id,
+        @RequestParam(defaultValue = "0") @Min(value = 0, message = "Page index cannot be negative") int page,
+        @RequestParam(defaultValue = "20") @Min(value = 1, message = "Page size must be at least 1") @Max(value = 100, message = "Page size cannot exceed 100") int size
+    ) {
+        return ResponseEntity.ok(auditEventApiMapper.toPagedResponse(
+            auditEventQueryService.listCharacterEvents(id, page, size)
+        ));
     }
 
     @DeleteMapping("/{id}")

@@ -21,7 +21,7 @@ public class OpenApiConfiguration {
         return new OpenAPI()
             .info(new Info()
                 .title("Themis Engine API")
-                .version("0.0.1-SNAPSHOT")
+                .version("1.1.0")
                 .description("Pathfinder First Edition rules, character, combat, and encounter engine API."))
             .addSecurityItem(new SecurityRequirement().addList(API_KEY_SCHEME))
             .components(new Components()

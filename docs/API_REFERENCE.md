@@ -1,6 +1,6 @@
 # Themis Engine API Reference
 
-**Application Version:** `0.0.1-SNAPSHOT`  
+**Application Version:** `1.1.0`  
 **Last Updated:** 2026-12-13
 
 This document describes the complete HTTP contract exposed by Themis Engine across its **38 REST endpoints** (`22` Character v1/unversioned + `3` legacy deprecated unequip routes, `1` Combat, `11` Encounter, `1` Event SSE stream) plus operational and OpenAPI routes. Canonical routes are versioned under `/api/v1/**`, with `/api/**` aliases preserved for backwards compatibility.

@@ -1,6 +1,6 @@
 # Themis Engine
 
-**Application Version:** `0.0.1-SNAPSHOT`  
+**Application Version:** `1.1.0`  
 **Runtime:** Java 21 LTS · Spring Boot `3.5.15`
 
 Themis Engine is a backend rules, character, combat, and encounter management service for **Pathfinder First Edition (1e)**. It acts as a deterministic computational referee for character statistics, typed modifier stacking, action economy, spell slots, attack resolution, and initiative-driven encounters, exposed over an API-key-protected REST API with OpenAPI 3 documentation, PostgreSQL persistence, Redis snapshot caching, distributed rate limiting, and Prometheus observability.

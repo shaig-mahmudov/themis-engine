@@ -1,7 +1,7 @@
 # Themis Engine Project Report
 
 **Assessment date:** 2026-12-13  
-**Application version:** `0.0.1-SNAPSHOT`
+**Application version:** `1.1.0`
 
 ## Executive summary
 
